@@ -5,7 +5,8 @@
 //
 // 안전에 관하여:
 //   - 127.0.0.1 에만 붙는다. 같은 공유기의 다른 기기에서도 닿지 않는다.
-//   - 켤 때 만들어지는 열쇠말이 주소에 있어야 열린다.
+//   - 열쇠말이 주소에 있어야 열린다. 처음 켤 때 만들고, 다시 켜도 같은 것을 쓴다.
+//     (켤 때마다 바꾸면 열어둔 제어판 탭이 봇을 재시작할 때마다 모두 먹통이 된다)
 //   - 토큰과 API 키는 어떤 응답에도 넣지 않는다 (panel-api.js 참고).
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -91,7 +92,7 @@ async function route(client, req, here) {
 function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
   if (server) return { url: url(), port };
 
-  token = crypto.randomBytes(16).toString('hex');
+  token = savedToken() ?? crypto.randomBytes(16).toString('hex');
 
   server = http.createServer(async (req, res) => {
     const here = new URL(req.url, 'http://127.0.0.1');
@@ -100,9 +101,13 @@ function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
       res.end(body);
     };
 
-    // 열쇠말이 맞지 않으면 아무것도 보여주지 않는다
+    // 열쇠말이 맞지 않으면 아무것도 보여주지 않는다.
+    // 제어판 화면이 부른 /api/ 는 JSON 으로 답해야 화면이 이유를 보여줄 수 있다.
     if (here.searchParams.get('k') !== token) {
-      return send(403, 'text/plain; charset=utf-8', '열쇠말이 맞지 않습니다.');
+      const why = '열쇠말이 맞지 않습니다. 이 탭을 닫고 [봇 관리] P번으로 제어판을 다시 여세요.';
+      return here.pathname.startsWith('/api/')
+        ? send(403, 'application/json', JSON.stringify({ error: why }))
+        : send(403, 'text/plain; charset=utf-8', why);
     }
 
     if (req.method === 'GET' && here.pathname === '/') {
@@ -128,7 +133,7 @@ function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
   // 127.0.0.1 로 묶는다. 이러면 이 PC 밖에서는 아예 닿을 수 없다.
   server.listen(wanted, '127.0.0.1', () => {
     port = server.address().port;
-    const file = path.join(__dirname, '..', '..', 'logs', 'panel-url.txt');
+    const file = URL_FILE;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `${url()}\n`);
@@ -139,6 +144,18 @@ function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
   });
 
   return { url: url(), port: wanted };
+}
+
+const URL_FILE = path.join(__dirname, '..', '..', 'logs', 'panel-url.txt');
+
+/** 지난번에 쓴 열쇠말. 없거나 모양이 이상하면 null. */
+function savedToken() {
+  try {
+    const k = new URL(fs.readFileSync(URL_FILE, 'utf8').trim()).searchParams.get('k');
+    return /^[0-9a-f]{32}$/.test(k ?? '') ? k : null;
+  } catch {
+    return null;
+  }
 }
 
 function url() {

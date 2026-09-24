@@ -538,7 +538,7 @@ function Show-AiKeys {
 }
 
 # 제어판(브라우저 GUI). 봇이 켜질 때 주소를 파일로 남겨두므로 그걸 열어준다.
-# 주소에는 켤 때마다 새로 만들어지는 열쇠말이 붙어 있어, 봇을 다시 켜면 주소도 바뀐다.
+# 주소에 붙은 열쇠말은 panel-url.txt 에서 이어 쓰므로 봇을 다시 켜도 같다.
 function Open-Panel {
     Write-Title '제어판 열기'
 
@@ -551,7 +551,7 @@ function Open-Panel {
     $file = Join-Path $LogDir 'panel-url.txt'
 
     # 봇이 막 켜졌으면 주소를 아직 안 적었을 수 있다.
-    # 그리고 열쇠말은 봇을 켤 때마다 바뀌므로, 파일에 적힌 주소가 낡았을 수도 있다.
+    # 예전 봇(열쇠말을 켤 때마다 바꾸던 판)이 남긴 파일이면 주소가 낡았을 수도 있다.
     # 그냥 열면 "열쇠말이 맞지 않습니다" 만 뜨므로, 실제로 열리는지 보고 나서 연다.
     $url = $null
     for ($i = 0; $i -lt 15; $i++) {
@@ -581,7 +581,7 @@ function Open-Panel {
     Write-Host "  $url" -ForegroundColor DarkGray
     Write-Host ''
     Write-Host '  이 PC 에서만 열립니다. 다른 기기에서는 닿지 않습니다.' -ForegroundColor DarkGray
-    Write-Host '  주소에 붙은 열쇠말은 봇을 다시 켤 때마다 바뀝니다.' -ForegroundColor DarkGray
+    Write-Host '  이 주소는 봇을 다시 켜도 그대로입니다. 즐겨찾기에 넣어도 됩니다.' -ForegroundColor DarkGray
     Start-Process $url
     Write-Host '  · 브라우저를 열었습니다' -ForegroundColor Green
 }

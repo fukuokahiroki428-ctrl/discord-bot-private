@@ -278,7 +278,14 @@ async function api(path, body) {
   const res = await fetch('/api/' + path + K, body ? {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   } : undefined);
-  const data = await res.json();
+  // JSON 이 아닌 답(오래된 봇의 오류 글 등)이 와도 알아볼 수 있는 말로 바꾼다
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch {
+    throw new Error(res.status === 403
+      ? '열쇠말이 맞지 않습니다. 봇이 다시 켜져 주소가 바뀌었습니다. 이 탭을 닫고 [봇 관리] P번으로 다시 여세요.'
+      : '봇이 알아볼 수 없는 답을 했습니다 (' + res.status + '): ' + text.slice(0, 100));
+  }
   if (!res.ok) throw new Error(data.error || '실패');
   return data;
 }
