@@ -10,6 +10,10 @@ fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
 const db = new DatabaseSync(dbPath);
 
+// busy_timeout 이 없으면 다른 프로세스(백업, 두 번 켜진 봇 등)가 잠깐만 파일을 쥐고 있어도
+// 기다리지 않고 곧바로 'database is locked' 로 죽는다. 조금 기다렸다 쓰게 한다.
+db.exec('PRAGMA busy_timeout = 5000;');
+
 db.exec(`
   PRAGMA journal_mode = WAL;
 

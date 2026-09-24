@@ -57,7 +57,27 @@ function Start-Ollama {
     Write-Host '  ! Ollama 응답이 늦습니다 (AI 대화가 잠시 안 될 수 있습니다)' -ForegroundColor Yellow
 }
 
+# 자동 시작의 "로그온 시" 와 "5분마다 확인" 이 같은 순간에 돌면, 둘 다 봇이 꺼져 있다고 보고
+# 봇을 두 개 켤 수 있다. 그러면 뒤에 켜진 쪽이 데이터 파일을 못 열고
+# 'database is locked' 로 죽는다. 켜는 일은 한 번에 하나만 하게 한다.
 function Start-Bot {
+    $mutex = New-Object System.Threading.Mutex($false, 'Local\DiscordBot-Start')
+    $mine = $false
+    try {
+        try { $mine = $mutex.WaitOne(0) }
+        catch [System.Threading.AbandonedMutexException] { $mine = $true } # 앞서 켜던 창이 강제로 닫힌 경우
+        if (-not $mine) {
+            Write-Host '  · 다른 곳에서 봇을 켜는 중이라 건너뜁니다' -ForegroundColor DarkGray
+            return
+        }
+        Start-BotCore
+    } finally {
+        if ($mine) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+function Start-BotCore {
     Write-Title '봇 켜기'
 
     $running = Get-BotProcess
@@ -518,7 +538,7 @@ function Show-AiKeys {
 }
 
 # 제어판(브라우저 GUI). 봇이 켜질 때 주소를 파일로 남겨두므로 그걸 열어준다.
-# 주소에는 켤 때마다 새로 만들어지는 열쇠말이 붙어 있어, 봇을 다시 켜면 주소도 바뀐다.
+# 주소에 붙은 열쇠말은 panel-url.txt 에서 이어 쓰므로 봇을 다시 켜도 같다.
 function Open-Panel {
     Write-Title '제어판 열기'
 
@@ -531,7 +551,7 @@ function Open-Panel {
     $file = Join-Path $LogDir 'panel-url.txt'
 
     # 봇이 막 켜졌으면 주소를 아직 안 적었을 수 있다.
-    # 그리고 열쇠말은 봇을 켤 때마다 바뀌므로, 파일에 적힌 주소가 낡았을 수도 있다.
+    # 예전 봇(열쇠말을 켤 때마다 바꾸던 판)이 남긴 파일이면 주소가 낡았을 수도 있다.
     # 그냥 열면 "열쇠말이 맞지 않습니다" 만 뜨므로, 실제로 열리는지 보고 나서 연다.
     $url = $null
     for ($i = 0; $i -lt 15; $i++) {
@@ -561,7 +581,7 @@ function Open-Panel {
     Write-Host "  $url" -ForegroundColor DarkGray
     Write-Host ''
     Write-Host '  이 PC 에서만 열립니다. 다른 기기에서는 닿지 않습니다.' -ForegroundColor DarkGray
-    Write-Host '  주소에 붙은 열쇠말은 봇을 다시 켤 때마다 바뀝니다.' -ForegroundColor DarkGray
+    Write-Host '  이 주소는 봇을 다시 켜도 그대로입니다. 즐겨찾기에 넣어도 됩니다.' -ForegroundColor DarkGray
     Start-Process $url
     Write-Host '  · 브라우저를 열었습니다' -ForegroundColor Green
 }
@@ -863,12 +883,53 @@ function Update-Bot {
         return
     }
 
-    # 받을 파일과 겹치든 안 겹치든, 고친 게 있으면 사람이 먼저 보게 한다
-    $dirty = @(& $git -C $Root status --porcelain --untracked-files=no)
+    # 고친 파일이 있으면 먼저 가려낸다.
+    # ZIP 을 손으로 덮어쓴 경우처럼 내용이 이미 새 코드와 같은 파일은 "고친 것" 이 아니다.
+    # 한글 파일 이름이 \353... 처럼 깨지지 않게 quotePath 를 끈다.
+    $dirty = @(& $git -c core.quotePath=false -C $Root status --porcelain --untracked-files=no)
     if ($dirty.Count -gt 0) {
-        Write-Host '  ! 이 PC 에서 고친 파일이 있어서 멈췄습니다 (덮어쓰면 고친 내용이 사라집니다):' -ForegroundColor Red
-        $dirty | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
-        Write-Host '    이 목록을 Claude 에게 보여주고 어떻게 할지 물어보세요.'
+        $real = @()
+        foreach ($line in $dirty) {
+            $file = $line.Substring(3).Trim('"')
+            $mine = & $git -C $Root hash-object -- $file 2>$null
+            $theirs = & $git -C $Root rev-parse "origin/${UpdateBranch}:$file" 2>$null
+            if (-not $mine -or $mine -ne $theirs) { $real += $file }
+        }
+
+        if ($real.Count -gt 0) {
+            Write-Host '  ! 이 PC 에서 고친 파일이 있습니다 (새 코드와 내용이 다릅니다):' -ForegroundColor Yellow
+            $real | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+            Write-Host ''
+            Write-Host '  Y 를 누르면 이 파일들을 따로 복사해 둔 뒤 새 코드로 맞춥니다.'
+            if ((Read-Host '  새 코드로 맞출까요? Y / 그만두려면 Enter') -notmatch '^[Yy]') {
+                Write-Host '  · 그만뒀습니다. 아무것도 바꾸지 않았습니다.' -ForegroundColor DarkGray
+                return
+            }
+            $keep = Join-Path $LogDir "업데이트전_$(Get-Date -Format 'yyyyMMdd-HHmm')"
+            foreach ($file in $real) {
+                $from = Join-Path $Root $file
+                if (-not (Test-Path $from)) { continue }
+                $to = Join-Path $keep $file
+                New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+                Copy-Item $from $to -Force
+            }
+            Write-Host "  · 원래 파일은 여기 복사해 뒀습니다: $keep" -ForegroundColor DarkGray
+        } else {
+            Write-Host '  · 파일 내용은 이미 새 코드와 같습니다 (ZIP 으로 덮어쓴 것). git 기록만 맞춥니다.' -ForegroundColor DarkGray
+        }
+
+        # 무엇이 바뀌었는지 기록으로 가려낼 수 없으므로 부품 설치와 명령어 등록을 다 한다
+        $wasRunning = [bool](Get-BotProcess)
+        if ($wasRunning) { Stop-Bot }
+        # --hard 는 git 이 아는 파일만 되돌린다. .env·키·서버 기록·음원은 git 밖이라 그대로다.
+        & $git -C $Root reset --hard --quiet "origin/$UpdateBranch"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host '  ! 새 코드로 맞추지 못했습니다. 위 메시지를 Claude 에게 보여주세요.' -ForegroundColor Red
+            if ($wasRunning) { Start-Bot }
+            return
+        }
+        Write-Host '  · 코드 받기 완료' -ForegroundColor Green
+        Complete-Update -NeedNpm $true -NeedDeploy $true -WasRunning $wasRunning
         return
     }
 

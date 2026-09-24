@@ -29,10 +29,14 @@ const WATCH_INTERVAL_MS = 60_000;
 const REJOIN_BASE_MS = 5_000;
 const REJOIN_MAX_MS = 5 * 60_000;
 
-// 봇이 나간 서버, 지워진 채널처럼 몇 초 안에 나아질 리 없는 사정은
+// 지워진 채널, 빠진 권한처럼 몇 초 안에 나아질 리 없는 사정은
 // 계속 다시 시도해봤자 로그만 채운다. 이런 것은 "잠시 멈춤"으로 빼두고
-// 아래 간격으로만 다시 확인한다. (설정을 지우지는 않는다 — 봇을 다시
-// 초대하거나 채널을 되살리면 저절로 돌아와야 하므로)
+// 아래 간격으로만 다시 확인한다. (설정을 지우지는 않는다 — 채널이나
+// 권한을 되살리면 저절로 돌아와야 하므로)
+//
+// 봇이 서버에서 나갔거나 내보내진 경우만은 설정을 지운다. 그 서버에서는
+// 더 할 수 있는 일이 없고, 남겨두면 10분마다 오류 기록에 뜰 뿐이다.
+// 다시 초대받으면 그 서버에서 /음악설정 대기상주 로 다시 켜면 된다.
 const PAUSE_RECHECK_MS = 10 * 60_000;
 
 /** guildId -> { fails, timer } */
@@ -116,9 +120,13 @@ async function connect(client, guildId, channelId) {
   if (!guild) {
     // 게이트웨이가 아직 서버 목록을 안 보냈을 수도 있으므로, 준비가 끝난
     // 뒤에만 "정말 없다"고 판단한다. 그 전이면 그냥 다시 시도한다.
-    return client.isReady()
-      ? { ok: false, reason: '봇이 이 서버에 없습니다 (내보내졌거나 나갔습니다)', stuck: true }
-      : { ok: false, reason: '아직 서버 목록을 받는 중입니다' };
+    if (!client.isReady()) return { ok: false, reason: '아직 서버 목록을 받는 중입니다' };
+    // 디스코드 장애로 잠깐 안 보이는 서버는 목록에 available=false 로 남아 있다.
+    // 목록에 아예 없으면 정말로 나간 것이다.
+    if (disable(guildId)) {
+      console.log(`[대기 상주] ${guildId} 봇이 없는 서버라 대기 상주 설정을 지웠습니다`);
+    }
+    return { ok: false, reason: '봇이 이 서버에 없습니다 (내보내졌거나 나갔습니다)', gone: true };
   }
 
   // 디스코드 쪽 장애로 서버가 잠깐 먹통일 때가 있다. 이건 저절로 낫는다.
@@ -206,6 +214,8 @@ function scheduleRejoin(client, guildId) {
     if (result.ok) {
       console.log(`[대기 상주] ${guildId} 재접속 성공`);
       clearRetry(guildId);
+    } else if (result.gone) {
+      // 설정을 지웠으니 더 할 것이 없다
     } else if (result.stuck) {
       pause(guildId, result.reason);
     } else {
@@ -246,6 +256,7 @@ async function connectMany(client, rows, { concurrency = 4 } = {}) {
       }));
       if (!result.ok) {
         failed += 1;
+        if (result.gone) continue;
         if (result.stuck) pause(row.guild_id, result.reason);
         else scheduleRejoin(client, row.guild_id);
       }
