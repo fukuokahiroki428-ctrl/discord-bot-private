@@ -47,6 +47,29 @@ function audioOptions(guildId) {
   return { ...AUDIO_OPTIONS, disableVolume: qualityMode(guildId) === 'pure' };
 }
 
+// 봇이 보내는 소리의 비트레이트. discord-player 가 허용하는 최대치다.
+const OPUS_BITRATE = 128_000;
+
+/**
+ * 곡마다 Opus 인코더의 비트레이트를 직접 건다.
+ *
+ * 예전에는 연결될 때 queue.node.setBitrate('auto') 를 불렀는데 효과가 없었다.
+ *   1) 연결 시점에는 아직 곡(인코더)이 없어서 아무것도 안 바뀐다
+ *   2) 곡이 있어도 discord-player 는 applyEncoderCTL 을 찾는데
+ *      설치된 mediaplex 에는 applyEncoderCtl 만 있어서 오류가 난다
+ * 그래서 곡이 시작될 때 mediaplex 인코더에 직접 건다.
+ * 최고 음질(pure) 방식처럼 다시 묶지 않는 경우에는 인코더가 없으므로 그냥 넘어간다.
+ */
+function setEncoderBitrate(queue) {
+  const native = queue.dispatcher?.audioResource?.encoder?.encoder;
+  if (typeof native?.setBitrate !== 'function') return;
+  try {
+    native.setBitrate(OPUS_BITRATE);
+  } catch (err) {
+    console.warn(`[음악] 음질 설정 실패: ${err.message}`);
+  }
+}
+
 /** 봇 시작 시 한 번 호출한다. */
 async function setup(client) {
   player = new Player(client);
@@ -64,17 +87,24 @@ async function setup(client) {
     console.warn(`음악: 기본 추출기 등록 실패 — ${err.message}`);
   }
 
-  // 음성 채널마다 쓸 수 있는 대역폭이 다르다 (부스트하면 올라간다).
-  // 'auto' 로 두면 채널이 허용하는 최대치에 맞춰 보내므로 소리가 가장 덜 뭉갠다.
-  player.events.on('connection', (queue) => {
-    try {
-      queue.node.setBitrate('auto');
-    } catch (err) {
-      console.warn(`[음악] 음질 설정 실패: ${err.message}`);
+  // 어떤 Opus 인코더가 잡혔는지 남긴다. opusscript 는 순수 자바스크립트라 느려서
+  // CPU 가 바쁠 때 소리가 끊긴다. mediaplex 가 잡혀야 정상이다.
+  try {
+    const { OpusEncoder } = require('@discord-player/opus');
+    new OpusEncoder({ rate: 48000, channels: 2, frameSize: 960 });
+    const type = OpusEncoder.type;
+    if (type === 'opusscript') {
+      console.warn('음악: Opus 인코더가 opusscript 입니다. 소리가 끊기면 npm install mediaplex 를 해보세요.');
+    } else {
+      console.log(`음악: Opus 인코더 ${type}`);
     }
-  });
+  } catch (err) {
+    console.warn(`음악: Opus 인코더를 찾지 못했습니다 — ${err.message}`);
+  }
 
   player.events.on('playerStart', (queue, track) => {
+    setEncoderBitrate(queue);
+
     const embed = new EmbedBuilder()
       .setColor(0x5865f2)
       .setTitle('재생 시작')

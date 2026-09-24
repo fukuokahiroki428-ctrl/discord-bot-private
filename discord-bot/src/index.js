@@ -198,7 +198,7 @@ client.once(Events.ClientReady, async (c) => {
 
   console.log(`   AI: ${MODE_LABEL[status.mode] ?? status.mode} 모드`);
   if (usable.length === 0) {
-    console.log('      쓸 수 있는 공급자가 없습니다 — /ai상태 로 확인하세요');
+    console.log('      쓸 수 있는 공급자가 없습니다 — /진단 상태 로 확인하세요');
   }
   for (const p of usable) {
     const note = p.reachable === false ? ' — 응답 없음! Ollama 실행.bat 을 켜주세요' : '';

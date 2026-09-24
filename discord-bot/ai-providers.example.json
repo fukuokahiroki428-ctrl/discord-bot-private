@@ -1,0 +1,29 @@
+{
+  "mode": "auto",
+  "providers": [
+    {
+      "name": "로컬 (Ollama)",
+      "type": "ollama",
+      "url": "http://127.0.0.1:11434",
+      "model": "exaone3.5:2.4b",
+      "enabled": true
+    },
+    {
+      "name": "Groq",
+      "type": "openai",
+      "url": "https://api.groq.com/openai/v1",
+      "model": "llama-3.3-70b-versatile",
+      "keys": [],
+      "max_tokens": 1024,
+      "enabled": true
+    },
+    {
+      "name": "Gemini",
+      "type": "gemini",
+      "model": "gemini-2.5-flash",
+      "keys": [],
+      "max_tokens": 1024,
+      "enabled": true
+    }
+  ]
+}

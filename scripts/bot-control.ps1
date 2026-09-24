@@ -12,8 +12,10 @@ $FfmpegBin = Join-Path $Root 'tools\ffmpeg\bin'
 $LogDir    = Join-Path $BotDir 'logs'
 $BotLog    = Join-Path $LogDir 'bot.log'
 $BotErrLog = Join-Path $LogDir 'bot-error.log'
-$OllamaExe = 'D:\ollama\ollama.exe'
-$OllamaDir = 'D:\ollama'
+# Ollama 는 경로에 한글이 있으면 CUDA 를 못 불러와 GPU 를 안 쓴다. 그래서 작업 폴더가 아니라
+# 영문 경로에 둔다. D 드라이브가 없는 PC 에서는 시스템 드라이브에 둔다.
+$OllamaDir = if (Test-Path 'D:\') { 'D:\ollama' } else { Join-Path $env:SystemDrive 'ollama' }
+$OllamaExe = Join-Path $OllamaDir 'ollama.exe'
 
 function Write-Title($text) {
     Write-Host ''
@@ -353,6 +355,11 @@ function Set-AutoStart {
 
     if ($pick -ne '1') { Write-Host '  · 바꾸지 않았습니다' -ForegroundColor DarkGray; return }
 
+    Register-AutoStart
+}
+
+function Register-AutoStart {
+    $taskName = 'DiscordBot-AutoStart'
     try {
         # powershell.exe 를 바로 부르면 -WindowStyle Hidden 을 줘도 검은 창이 잠깐 번쩍인다.
         # 콘솔이 만들어진 다음에 그 설정이 적용되기 때문이다. 몇 분마다 도는 작업이라
@@ -384,6 +391,7 @@ function Set-AutoStart {
         Write-Host "  ! 등록 실패: $($_.Exception.Message)" -ForegroundColor Red
     }
 }
+
 # 봇 관리자 목록. 봇 전체에 걸린 설정(표시 문구, AI 모드)을 건드릴 수 있는 사람들이다.
 # 디스코드 안에서 서로 임명하게 두면 한 서버 관리자가 다른 서버까지 흔들 수 있어
 # 이 PC 에서만 정하게 한다.
@@ -690,6 +698,510 @@ function Set-Presence {
     }
 }
 
+# GitHub 에 올라온 최신 코드를 받아 반영한다.
+# 코드는 클라우드(Claude Code)에서 고쳐 GitHub 에 올리고, 이 PC 는 받기만 한다.
+# 이 PC 에서 파일을 직접 고친 게 있으면 덮어쓰지 않고 멈춘다.
+$UpdateBranch = 'main'
+
+function Find-Git {
+    $cmd = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($p in @(
+        (Join-Path $Root 'tools\git\cmd\git.exe'),
+        (Join-Path $env:ProgramFiles 'Git\cmd\git.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe')
+    )) {
+        if ($p -and (Test-Path $p)) { return $p }
+    }
+    return $null
+}
+
+function Find-Npm {
+    foreach ($p in @(
+        (Join-Path $Root 'tools\nodejs\npm.cmd'),
+        (Join-Path $Root 'tools\npm-global\npm.cmd')
+    )) {
+        if (Test-Path $p) { return $p }
+    }
+    $cmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+# 받은 뒤 공통으로 할 일: 패키지 설치, 명령어 등록, 원래 켜져 있었으면 다시 켜기
+function Complete-Update {
+    param([bool]$NeedNpm, [bool]$NeedDeploy, [bool]$WasRunning)
+
+    $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
+
+    if ($NeedNpm) {
+        $npm = Find-Npm
+        if ($npm) {
+            Write-Host '  · 패키지 목록이 바뀌어 다시 설치합니다...'
+            Push-Location $BotDir
+            & $npm install --no-audit --no-fund
+            $npmOk = ($LASTEXITCODE -eq 0)
+            Pop-Location
+            if (-not $npmOk) { Write-Host '  ! 패키지 설치에 실패했습니다. 위 메시지를 Claude 에게 보여주세요.' -ForegroundColor Red }
+        } else {
+            Write-Host '  ! npm 을 찾지 못해 패키지를 설치하지 못했습니다.' -ForegroundColor Red
+        }
+    }
+
+    if ($NeedDeploy) {
+        Write-Host '  · 명령어를 디스코드에 다시 등록합니다...'
+        Push-Location $BotDir; & $NodeExe 'deploy-commands.js'; Pop-Location
+    }
+
+    if ($WasRunning) {
+        Start-Bot
+    } else {
+        Write-Host '  · 봇은 꺼져 있던 그대로 둡니다. 켜려면 1번.' -ForegroundColor DarkGray
+    }
+}
+
+# git 없이 GitHub 웹에서 받은 ZIP 으로 업데이트한다.
+# 저장소가 비공개라 스크립트가 직접 받을 수는 없다. 브라우저(로그인된 상태)에서
+# Code → Download ZIP 으로 받아두면, 다운로드 폴더에서 가장 최근 것을 찾아 반영한다.
+# ZIP 에는 git 에 안 올라가는 것(.env, 키, 서버 기록, 음원, node_modules)이 들어 있지 않으므로
+# 위에 덮어써도 그것들은 그대로 남는다.
+$RepoUrl = 'https://github.com/fukuokahiroki428-ctrl/discord-bot-private'
+
+function Update-FromZip {
+    $places = @((Join-Path $env:USERPROFILE 'Downloads'), $Root) | Where-Object { Test-Path $_ }
+    $zip = Get-ChildItem -Path $places -Filter 'discord-bot-private*.zip' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+    if (-not $zip) {
+        Write-Host '  받아둔 ZIP 이 없습니다. 이렇게 받아주세요:' -ForegroundColor Yellow
+        Write-Host ''
+        Write-Host "    1. 브라우저로 $RepoUrl 열기 (GitHub 로그인 필요)"
+        Write-Host '    2. 초록색 [Code] 버튼 → [Download ZIP]'
+        Write-Host '    3. 다운로드 폴더에 저장된 그대로 두고, 이 업데이트를 다시 실행'
+        return
+    }
+
+    Write-Host "  · 찾은 파일: $($zip.Name)  ($($zip.LastWriteTime.ToString('MM-dd HH:mm')) 에 받음)"
+    if (((Get-Date) - $zip.LastWriteTime).TotalHours -gt 24) {
+        Write-Host '  ! 받은 지 하루가 넘었습니다. 최신이 아닐 수 있습니다.' -ForegroundColor Yellow
+        if ((Read-Host '  그래도 이걸로 할까요? Y / 그만두려면 Enter') -notmatch '^[Yy]') { return }
+    }
+
+    $temp = Join-Path $env:TEMP "bot-update-$(Get-Random)"
+    try {
+        Expand-Archive -LiteralPath $zip.FullName -DestinationPath $temp -Force -ErrorAction Stop
+    } catch {
+        Write-Host "  ! 압축을 풀지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host '    받다가 끊겼을 수 있습니다. ZIP 을 지우고 다시 받아주세요.'
+        return
+    }
+
+    try {
+        # GitHub ZIP 은 안에 "저장소이름-브랜치" 폴더가 하나 있다
+        $src = Get-ChildItem $temp -Directory | Select-Object -First 1
+        if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'discord-bot\src\index.js'))) {
+            Write-Host '  ! 이 ZIP 은 봇 코드가 아닌 것 같습니다. 저장소 페이지에서 다시 받아주세요.' -ForegroundColor Red
+            return
+        }
+
+        $lockNew = Join-Path $src.FullName 'discord-bot\package-lock.json'
+        $lockOld = Join-Path $BotDir 'package-lock.json'
+        $needNpm = (-not (Test-Path (Join-Path $BotDir 'node_modules'))) -or
+                   (-not (Test-Path $lockOld)) -or
+                   ((Get-FileHash $lockNew).Hash -ne (Get-FileHash $lockOld).Hash)
+
+        # 켜진 채로 파일을 바꾸면 옛 코드와 새 코드가 섞여 돈다
+        $wasRunning = [bool](Get-BotProcess)
+        if ($wasRunning) { Stop-Bot }
+
+        Write-Host '  · 새 코드로 덮어쓰는 중...'
+        $null = robocopy $src.FullName $Root /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP
+        if ($LASTEXITCODE -ge 8) {
+            Write-Host "  ! 파일 복사에 실패했습니다 (robocopy $LASTEXITCODE). 파일이 열려 있으면 닫고 다시 해보세요." -ForegroundColor Red
+            if ($wasRunning) { Start-Bot }
+            return
+        }
+        Write-Host '  · 코드 받기 완료' -ForegroundColor Green
+
+        # 같은 ZIP 을 다음에 또 반영하지 않게 표시해둔다
+        Rename-Item -LiteralPath $zip.FullName -NewName "적용됨_$($zip.Name)" -ErrorAction SilentlyContinue
+
+        # 명령어가 바뀌었는지 가려내려면 파일을 일일이 비교해야 한다. 등록은 몇 초면 끝나므로 그냥 한다.
+        Complete-Update -NeedNpm $needNpm -NeedDeploy $true -WasRunning $wasRunning
+    } finally {
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Update-Bot {
+    Write-Title '업데이트 (GitHub 에서 최신 코드 받기)'
+
+    # git 으로 연결된 폴더면 git 으로, 아니면 브라우저로 받은 ZIP 으로 한다
+    $git = Find-Git
+    if (-not $git -or -not (Test-Path (Join-Path $Root '.git'))) {
+        Update-FromZip
+        return
+    }
+
+    $branch = (& $git -C $Root rev-parse --abbrev-ref HEAD 2>$null)
+    if ($branch -ne $UpdateBranch) {
+        Write-Host "  ! 지금 '$branch' 브랜치에 있습니다. '$UpdateBranch' 에서만 업데이트합니다." -ForegroundColor Red
+        Write-Host "      git -C `"$Root`" checkout $UpdateBranch"
+        return
+    }
+
+    Write-Host '  · GitHub 확인 중...'
+    & $git -C $Root fetch origin $UpdateBranch 2>&1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '  ! GitHub 에서 받지 못했습니다. 인터넷 연결이나 GitHub 로그인을 확인하세요.' -ForegroundColor Red
+        return
+    }
+
+    $incoming = @(& $git -C $Root log --oneline "HEAD..origin/$UpdateBranch")
+    if ($incoming.Count -eq 0) {
+        Write-Host '  · 이미 최신입니다.' -ForegroundColor Green
+        return
+    }
+
+    # 받을 파일과 겹치든 안 겹치든, 고친 게 있으면 사람이 먼저 보게 한다
+    $dirty = @(& $git -C $Root status --porcelain --untracked-files=no)
+    if ($dirty.Count -gt 0) {
+        Write-Host '  ! 이 PC 에서 고친 파일이 있어서 멈췄습니다 (덮어쓰면 고친 내용이 사라집니다):' -ForegroundColor Red
+        $dirty | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+        Write-Host '    이 목록을 Claude 에게 보여주고 어떻게 할지 물어보세요.'
+        return
+    }
+
+    Write-Host ''
+    Write-Host "  새로 받을 변경 $($incoming.Count)개:" -ForegroundColor Cyan
+    $incoming | ForEach-Object { Write-Host "    $_" }
+    Write-Host ''
+
+    $changed    = @(& $git -C $Root diff --name-only HEAD "origin/$UpdateBranch")
+    $needNpm    = [bool]($changed | Where-Object { $_ -match '^discord-bot/package(-lock)?\.json$' })
+    $needDeploy = [bool]($changed | Where-Object { $_ -match '^discord-bot/(src/(commands|context)/|deploy-commands\.js$)' })
+
+    # 켜진 채로 파일을 바꾸면 옛 코드와 새 코드가 섞여 돈다.
+    # npm 도 봇이 쥐고 있는 파일은 바꾸지 못하므로 먼저 끈다.
+    $wasRunning = [bool](Get-BotProcess)
+    if ($wasRunning) { Stop-Bot }
+
+    & $git -C $Root merge --ff-only "origin/$UpdateBranch" 2>&1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '  ! 자동으로 합치지 못했습니다. 이 PC 에서 따로 커밋한 것이 있는 것 같습니다.' -ForegroundColor Red
+        Write-Host '    위 메시지를 Claude 에게 보여주세요. 봇은 원래 코드 그대로입니다.'
+        if ($wasRunning) { Start-Bot }
+        return
+    }
+    Write-Host '  · 코드 받기 완료' -ForegroundColor Green
+
+    Complete-Update -NeedNpm $needNpm -NeedDeploy $needDeploy -WasRunning $wasRunning
+}
+
+# ── 처음 설치 ───────────────────────────────────────────────
+# GitHub 에는 코드만 있다. 프로그램 본체(Node, ffmpeg, Ollama, AI 모델)는 크기 때문에
+# 올릴 수 없어서, 여기서 공식 배포처에서 받아 제자리에 놓고 설정까지 한다.
+# 이미 있는 것은 건너뛰므로 몇 번을 다시 돌려도 된다 (중간에 끊겼을 때도 그냥 다시 실행).
+$DownloadDir = Join-Path $Root 'downloads'
+$DefaultModel = 'exaone3.5:2.4b'
+
+function Save-Download {
+    param([string]$Url, [string]$Name)
+    New-Item -ItemType Directory -Force $DownloadDir | Out-Null
+    $dest = Join-Path $DownloadDir $Name
+    Write-Host "  · 받는 중: $Url"
+    # 진행 막대를 그리면 PowerShell 5 에서는 받기가 몇 배 느려진다
+    $old = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $dest -UseBasicParsing -ErrorAction Stop
+    } finally { $ProgressPreference = $old }
+    return $dest
+}
+
+function Get-RemoteText {
+    param([string]$Url)
+    try {
+        $content = (Invoke-WebRequest -Uri $Url -UseBasicParsing -ErrorAction Stop).Content
+        # GitHub 릴리스 파일처럼 octet-stream 으로 오면 글자가 아니라 바이트 배열이 온다
+        if ($content -is [byte[]]) { $content = [System.Text.Encoding]::UTF8.GetString($content) }
+        return $content
+    } catch { return $null }
+}
+
+# 받은 파일이 배포처가 공개한 해시와 같은지 본다. 다르면 받다가 깨졌거나 바꿔치기된 것이다.
+function Test-Hash {
+    param([string]$File, [string]$Expected)
+    if (-not $Expected) {
+        Write-Host '  ! 배포처 해시를 구하지 못해 검증을 건너뜁니다 (공식 주소에서 받았습니다)' -ForegroundColor Yellow
+        return $true
+    }
+    $actual = (Get-FileHash $File -Algorithm SHA256).Hash
+    if ($actual -ieq $Expected.Trim()) {
+        Write-Host '  · 해시 확인 완료' -ForegroundColor DarkGray
+        return $true
+    }
+    Write-Host "  ! 해시가 다릅니다. 파일을 지웁니다. 다시 실행해주세요." -ForegroundColor Red
+    Write-Host "    기대: $Expected" -ForegroundColor DarkGray
+    Write-Host "    실제: $actual" -ForegroundColor DarkGray
+    Remove-Item $File -Force -ErrorAction SilentlyContinue
+    return $false
+}
+
+# ZIP 을 풀어 그 안의 최상위 폴더 하나를 $Target 으로 옮긴다
+function Expand-Into {
+    param([string]$Zip, [string]$Target)
+    $temp = Join-Path $env:TEMP "bot-install-$(Get-Random)"
+    try {
+        Expand-Archive -LiteralPath $Zip -DestinationPath $temp -Force -ErrorAction Stop
+        $inner = @(Get-ChildItem $temp)
+        $from = if ($inner.Count -eq 1 -and $inner[0].PSIsContainer) { $inner[0].FullName } else { $temp }
+        New-Item -ItemType Directory -Force $Target | Out-Null
+        Get-ChildItem $from -Force | Move-Item -Destination $Target -Force -ErrorAction Stop
+    } finally {
+        Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-Node {
+    if (Test-Path $NodeExe) { Write-Host "  · Node.js: 이미 있음 ($(& $NodeExe --version))" -ForegroundColor DarkGray; return $true }
+
+    # 봇은 node:sqlite 를 쓰므로 22 이상이어야 한다. 24 LTS 의 최신판을 받는다.
+    $base = 'https://nodejs.org/dist/latest-v24.x'
+    $sums = Get-RemoteText "$base/SHASUMS256.txt"
+    if (-not $sums) { Write-Host '  ! nodejs.org 에 연결하지 못했습니다' -ForegroundColor Red; return $false }
+    $line = ($sums -split "`n") | Where-Object { $_ -match '\s(node-v[\d.]+-win-x64\.zip)\s*$' } | Select-Object -First 1
+    if (-not $line) { Write-Host '  ! Node.js 윈도우판을 찾지 못했습니다' -ForegroundColor Red; return $false }
+    $hash, $name = ($line.Trim() -split '\s+')
+
+    $zip = Save-Download "$base/$name" $name
+    if (-not (Test-Hash $zip $hash)) { return $false }
+    Expand-Into $zip (Split-Path $NodeExe)
+    Write-Host "  · Node.js 설치 완료 ($(& $NodeExe --version))" -ForegroundColor Green
+    return $true
+}
+
+function Install-Ffmpeg {
+    $exe = Join-Path $FfmpegBin 'ffmpeg.exe'
+    if (Test-Path $exe) { Write-Host '  · ffmpeg: 이미 있음' -ForegroundColor DarkGray; return $true }
+
+    # gyan.dev 는 ffmpeg 공식 사이트가 윈도우용으로 안내하는 배포처다
+    $url = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
+    $hash = Get-RemoteText "$url.sha256"
+    $zip = Save-Download $url 'ffmpeg.zip'
+    if (-not (Test-Hash $zip (($hash -split '\s+')[0]))) { return $false }
+    Expand-Into $zip (Split-Path $FfmpegBin)
+    if (-not (Test-Path $exe)) { Write-Host '  ! 풀었는데 ffmpeg.exe 가 없습니다' -ForegroundColor Red; return $false }
+    Write-Host '  · ffmpeg 설치 완료' -ForegroundColor Green
+    return $true
+}
+
+function Install-Ollama {
+    if (Test-Path $OllamaExe) { Write-Host "  · Ollama: 이미 있음 ($OllamaDir)" -ForegroundColor DarkGray; return $true }
+
+    # 설치판(OllamaSetup.exe)은 C 드라이브 사용자 폴더에 깔리고 트레이 앱까지 띄운다.
+    # 봇은 필요할 때 직접 켜므로, 설치 없이 풀기만 하면 되는 압축판을 영문 경로에 둔다.
+    $base = 'https://github.com/ollama/ollama/releases/latest/download'
+    $name = 'ollama-windows-amd64.zip'
+    $sums = Get-RemoteText "$base/sha256sum.txt"
+    $hash = $null
+    if ($sums) {
+        $line = ($sums -split "`n") | Where-Object { $_ -match [regex]::Escape($name) + '\s*$' } | Select-Object -First 1
+        if ($line) { $hash = ($line.Trim() -split '\s+')[0] }
+    }
+    Write-Host '  · Ollama 는 1GB 넘게 받습니다. 몇 분 걸립니다.'
+    $zip = Save-Download "$base/$name" $name
+    if (-not (Test-Hash $zip $hash)) { return $false }
+    Expand-Archive -LiteralPath $zip -DestinationPath $OllamaDir -Force
+    if (-not (Test-Path $OllamaExe)) { Write-Host '  ! 풀었는데 ollama.exe 가 없습니다' -ForegroundColor Red; return $false }
+    Write-Host "  · Ollama 설치 완료 ($OllamaDir)" -ForegroundColor Green
+    return $true
+}
+
+function Get-EnvValue {
+    param([string]$Key)
+    $file = Join-Path $BotDir '.env'
+    if (-not (Test-Path $file)) { return $null }
+    $line = Get-Content $file -Encoding UTF8 | Where-Object { $_ -match "^\s*$Key\s*=" } | Select-Object -Last 1
+    if (-not $line) { return $null }
+    return ($line -split '=', 2)[1].Trim().Trim('"')
+}
+
+function Install-Model {
+    if (-not (Test-Path $OllamaExe)) { return }
+    $model = Get-EnvValue 'OLLAMA_MODEL'
+    if (-not $model) { $model = $DefaultModel }
+
+    Start-Ollama
+    $env:OLLAMA_MODELS = Join-Path $OllamaDir 'models'
+    $have = & $OllamaExe list 2>$null | Select-String -SimpleMatch $model
+    if ($have) { Write-Host "  · AI 모델: 이미 있음 ($model)" -ForegroundColor DarkGray; return }
+
+    Write-Host "  · AI 모델 받는 중: $model (1~2GB)"
+    & $OllamaExe pull $model
+    if ($LASTEXITCODE -eq 0) { Write-Host '  · AI 모델 설치 완료' -ForegroundColor Green }
+    else { Write-Host '  ! AI 모델을 받지 못했습니다. 나중에 처음 설치.bat 을 다시 실행하세요.' -ForegroundColor Red }
+}
+
+function Install-Packages {
+    $npm = Find-Npm
+    if (-not $npm) { Write-Host '  ! npm 을 찾지 못했습니다 (Node.js 설치가 안 된 것 같습니다)' -ForegroundColor Red; return $false }
+    $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
+    Write-Host '  · 봇 부품 설치 중 (npm install)...'
+    Push-Location $BotDir
+    # 화면으로만 보낸다. 안 그러면 npm 이 찍은 글이 이 함수의 돌려주는 값에 섞여
+    # 실패해도 참으로 읽힌다.
+    & $npm install --no-audit --no-fund | Out-Host
+    $ok = ($LASTEXITCODE -eq 0)
+    Pop-Location
+    if ($ok) { Write-Host '  · 봇 부품 설치 완료' -ForegroundColor Green }
+    else { Write-Host '  ! 봇 부품 설치에 실패했습니다. 위 메시지를 Claude 에게 보여주세요.' -ForegroundColor Red }
+    return $ok
+}
+
+# 백업(K번)으로 만든 ZIP 을 찾아 토큰·키·서버 기록을 되살린다
+function Find-Backup {
+    $places = @(
+        (Join-Path $env:USERPROFILE 'Downloads'),
+        [Environment]::GetFolderPath('MyDocuments'),
+        (Join-Path ([Environment]::GetFolderPath('MyDocuments')) '봇백업'),
+        $Root,
+        (Split-Path -Parent $Root)
+    ) | Where-Object { $_ -and (Test-Path $_) }
+    Get-ChildItem -Path $places -Filter '봇백업_*.zip' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+}
+
+function Restore-Backup {
+    $zip = Find-Backup
+    if (-not $zip) { return $false }
+    Write-Host ''
+    Write-Host "  백업을 찾았습니다: $($zip.FullName)" -ForegroundColor Cyan
+    Write-Host "  ($($zip.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) 에 만든 것 — 토큰, AI 키, 관리자, 서버 기록)"
+    if ((Read-Host '  이걸로 되살릴까요? Y / 건너뛰려면 Enter') -notmatch '^[Yy]') { return $false }
+    Expand-Archive -LiteralPath $zip.FullName -DestinationPath $Root -Force
+    Write-Host '  · 되살리기 완료' -ForegroundColor Green
+    return $true
+}
+
+function Install-All {
+    Write-Title '처음 설치'
+    Write-Host "  설치 위치: $Root"
+    Write-Host "  AI(Ollama): $OllamaDir"
+    Write-Host '  이미 있는 것은 건너뜁니다. 중간에 끊기면 다시 실행하면 이어서 합니다.' -ForegroundColor DarkGray
+    Write-Host ''
+
+    if (-not [Environment]::Is64BitOperatingSystem) {
+        Write-Host '  ! 64비트 윈도우가 필요합니다.' -ForegroundColor Red
+        return
+    }
+    # 오래된 윈도우의 PowerShell 5 는 기본이 TLS 1.0 이라 nodejs.org·GitHub 가 연결을 거부한다
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+    Write-Host '[1/7] Node.js' -ForegroundColor Cyan
+    if (-not (Install-Node)) { Write-Host '  봇을 돌리려면 Node.js 가 꼭 필요합니다. 여기서 멈춥니다.' -ForegroundColor Red; return }
+
+    Write-Host '[2/7] ffmpeg (음악)' -ForegroundColor Cyan
+    $null = Install-Ffmpeg
+
+    Write-Host '[3/7] 봇 부품' -ForegroundColor Cyan
+    if (-not (Install-Packages)) { return }
+
+    Write-Host '[4/7] 설정 파일' -ForegroundColor Cyan
+    $envFile = Join-Path $BotDir '.env'
+    if (-not (Test-Path $envFile)) { $null = Restore-Backup }
+    if (-not (Test-Path $envFile)) {
+        Copy-Item (Join-Path $BotDir '.env.example') $envFile
+        Write-Host '  · 메모장이 열립니다. DISCORD_TOKEN 과 CLIENT_ID 를 채우고 저장한 뒤 메모장을 닫아주세요.' -ForegroundColor Yellow
+        Write-Host '    (어디서 구하는지는 README.md 의 "1. 토큰 넣기")' -ForegroundColor DarkGray
+        Start-Process notepad.exe $envFile -Wait
+        # 윈도우 11 메모장은 열자마자 -Wait 가 풀리기도 한다
+        Read-Host '  저장하고 닫았으면 Enter'
+    } else {
+        Write-Host '  · .env: 이미 있음' -ForegroundColor DarkGray
+    }
+    $aiFile = Join-Path $BotDir 'ai-providers.json'
+    if (-not (Test-Path $aiFile)) {
+        Copy-Item (Join-Path $BotDir 'ai-providers.example.json') $aiFile
+        Write-Host '  · ai-providers.json 을 만들었습니다 (로컬 AI 먼저, Groq·Gemini 는 키를 넣으면 켜짐)' -ForegroundColor DarkGray
+    }
+
+    Write-Host '[5/7] AI (Ollama + 모델)' -ForegroundColor Cyan
+    if (Install-Ollama) { Install-Model }
+
+    $token = Get-EnvValue 'DISCORD_TOKEN'
+    if (-not $token) {
+        Write-Host ''
+        Write-Host '  ! .env 에 DISCORD_TOKEN 이 비어 있습니다. 채운 뒤 처음 설치.bat 을 다시 실행하세요.' -ForegroundColor Red
+        Write-Host '    프로그램은 다 깔렸으니 금방 끝납니다.'
+        return
+    }
+
+    Write-Host '[6/7] 명령어 등록' -ForegroundColor Cyan
+    Push-Location $BotDir; & $NodeExe 'deploy-commands.js'; Pop-Location
+
+    Write-Host '[7/7] 자동 시작' -ForegroundColor Cyan
+    if (Get-ScheduledTask -TaskName 'DiscordBot-AutoStart' -ErrorAction SilentlyContinue) {
+        Write-Host '  · 이미 켜져 있음' -ForegroundColor DarkGray
+    } elseif ((Read-Host '  재부팅해도 봇이 켜지게 할까요? Y / 아니면 Enter') -match '^[Yy]') {
+        Register-AutoStart
+    }
+
+    Start-Bot
+    Write-Host ''
+    Write-Host '  설치가 끝났습니다. 앞으로는 봇 켜기.bat / 봇 관리.bat 을 쓰면 됩니다.' -ForegroundColor Green
+    Write-Host '  설치 파일(downloads 폴더)은 지워도 됩니다.' -ForegroundColor DarkGray
+}
+
+# ── 백업 ────────────────────────────────────────────────────
+# GitHub 에 올라가지 않는 것(토큰, AI 키, 관리자 목록, 서버 기록)을 ZIP 하나로 묶는다.
+# 새 PC 에서 처음 설치.bat 을 돌리면 이 ZIP 을 찾아 되살린다.
+# 토큰이 들어 있으므로 GitHub 이나 남에게 올리면 안 된다.
+function Backup-Bot {
+    Write-Title '백업 (토큰 · AI 키 · 관리자 · 서버 기록)'
+
+    $default = Join-Path ([Environment]::GetFolderPath('MyDocuments')) '봇백업'
+    Write-Host "  저장할 곳 (Enter = $default)"
+    Write-Host '  USB 나 다른 드라이브에 두면 PC 가 고장 나도 안전합니다.' -ForegroundColor DarkGray
+    $dir = (Read-Host '  폴더').Trim().Trim('"')
+    if (-not $dir) { $dir = $default }
+    New-Item -ItemType Directory -Force $dir -ErrorAction SilentlyContinue | Out-Null
+    if (-not (Test-Path $dir)) { Write-Host "  ! 폴더를 만들 수 없습니다: $dir" -ForegroundColor Red; return }
+
+    $items = @('discord-bot\.env', 'discord-bot\ai-providers.json', 'discord-bot\bot-admins.json', 'discord-bot\data') |
+        Where-Object { Test-Path (Join-Path $Root $_) }
+    if (-not $items) { Write-Host '  ! 백업할 것이 없습니다.' -ForegroundColor Red; return }
+
+    # 서버 기록(SQLite)은 봇이 쓰는 도중에 복사하면 깨질 수 있어 잠깐 끈다
+    $wasRunning = [bool](Get-BotProcess)
+    if ($wasRunning) { Write-Host '  · 기록이 깨지지 않게 봇을 잠깐 끕니다'; Stop-Bot }
+
+    $stage = Join-Path $env:TEMP "bot-backup-$(Get-Random)"
+    try {
+        foreach ($item in $items) {
+            $to = Join-Path $stage $item
+            New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+            Copy-Item (Join-Path $Root $item) $to -Recurse -Force
+        }
+    } finally {
+        if ($wasRunning) { Start-Bot }
+    }
+
+    $zip = Join-Path $dir "봇백업_$(Get-Date -Format 'yyyyMMdd-HHmm').zip"
+    try {
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force -ErrorAction Stop
+        Write-Host ''
+        Write-Host "  · 백업 완료: $zip" -ForegroundColor Green
+        $items | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
+        Write-Host ''
+        Write-Host '  ! 이 파일에는 봇 토큰이 들어 있습니다. GitHub 이나 남에게 올리지 마세요.' -ForegroundColor Yellow
+    } catch {
+        Write-Host "  ! 백업 실패: $($_.Exception.Message)" -ForegroundColor Red
+    } finally {
+        Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Show-Menu {
     while ($true) {
         Clear-Host
@@ -710,6 +1222,8 @@ function Show-Menu {
         Write-Host '  C. AI 토큰 확인'
         Write-Host '  P. 제어판 열기 (브라우저 GUI)'
         Write-Host '  T. 봇 표시 바꾸기 (게임 중 / 방송 중 ...)'
+        Write-Host '  U. 업데이트 (GitHub 에서 최신 코드 받고 재시작)'
+        Write-Host '  K. 백업 (토큰 · AI 키 · 서버 기록을 ZIP 으로)'
         Write-Host '  0. 닫기'
         Write-Host ''
         $choice = Read-Host '  번호 입력'
@@ -741,6 +1255,8 @@ function Show-Menu {
             { $_ -eq 'C' -or $_ -eq 'c' } { Show-AiKeys }
             { $_ -eq 'P' -or $_ -eq 'p' } { Open-Panel; Read-Host "`n  Enter를 누르면 돌아갑니다" }
             { $_ -eq 'T' -or $_ -eq 't' } { Set-Presence }
+            { $_ -eq 'U' -or $_ -eq 'u' } { Update-Bot; Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            { $_ -eq 'K' -or $_ -eq 'k' } { Backup-Bot; Read-Host "`n  Enter를 누르면 돌아갑니다" }
             '0' { return }
             default { }
         }
@@ -753,5 +1269,8 @@ switch ($Action.ToLower()) {
     'restart' { Stop-Bot; Start-Sleep -Seconds 2; Start-Bot }
     'status'  { Show-Status }
     'log'     { Show-Log }
+    'update'  { Update-Bot }
+    'install' { Install-All }
+    'backup'  { Backup-Bot }
     default   { Show-Menu }
 }

@@ -303,7 +303,7 @@ async function complete(messages, options = {}, timeoutMs = 120_000) {
   throw err;
 }
 
-/** /ai상태 명령어용 현황 */
+/** /진단 상태 · 제어판용 현황 */
 async function status() {
   const cfg = load();
   const now = Date.now();
