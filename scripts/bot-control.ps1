@@ -883,12 +883,53 @@ function Update-Bot {
         return
     }
 
-    # 받을 파일과 겹치든 안 겹치든, 고친 게 있으면 사람이 먼저 보게 한다
-    $dirty = @(& $git -C $Root status --porcelain --untracked-files=no)
+    # 고친 파일이 있으면 먼저 가려낸다.
+    # ZIP 을 손으로 덮어쓴 경우처럼 내용이 이미 새 코드와 같은 파일은 "고친 것" 이 아니다.
+    # 한글 파일 이름이 \353... 처럼 깨지지 않게 quotePath 를 끈다.
+    $dirty = @(& $git -c core.quotePath=false -C $Root status --porcelain --untracked-files=no)
     if ($dirty.Count -gt 0) {
-        Write-Host '  ! 이 PC 에서 고친 파일이 있어서 멈췄습니다 (덮어쓰면 고친 내용이 사라집니다):' -ForegroundColor Red
-        $dirty | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
-        Write-Host '    이 목록을 Claude 에게 보여주고 어떻게 할지 물어보세요.'
+        $real = @()
+        foreach ($line in $dirty) {
+            $file = $line.Substring(3).Trim('"')
+            $mine = & $git -C $Root hash-object -- $file 2>$null
+            $theirs = & $git -C $Root rev-parse "origin/${UpdateBranch}:$file" 2>$null
+            if (-not $mine -or $mine -ne $theirs) { $real += $file }
+        }
+
+        if ($real.Count -gt 0) {
+            Write-Host '  ! 이 PC 에서 고친 파일이 있습니다 (새 코드와 내용이 다릅니다):' -ForegroundColor Yellow
+            $real | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+            Write-Host ''
+            Write-Host '  Y 를 누르면 이 파일들을 따로 복사해 둔 뒤 새 코드로 맞춥니다.'
+            if ((Read-Host '  새 코드로 맞출까요? Y / 그만두려면 Enter') -notmatch '^[Yy]') {
+                Write-Host '  · 그만뒀습니다. 아무것도 바꾸지 않았습니다.' -ForegroundColor DarkGray
+                return
+            }
+            $keep = Join-Path $LogDir "업데이트전_$(Get-Date -Format 'yyyyMMdd-HHmm')"
+            foreach ($file in $real) {
+                $from = Join-Path $Root $file
+                if (-not (Test-Path $from)) { continue }
+                $to = Join-Path $keep $file
+                New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+                Copy-Item $from $to -Force
+            }
+            Write-Host "  · 원래 파일은 여기 복사해 뒀습니다: $keep" -ForegroundColor DarkGray
+        } else {
+            Write-Host '  · 파일 내용은 이미 새 코드와 같습니다 (ZIP 으로 덮어쓴 것). git 기록만 맞춥니다.' -ForegroundColor DarkGray
+        }
+
+        # 무엇이 바뀌었는지 기록으로 가려낼 수 없으므로 부품 설치와 명령어 등록을 다 한다
+        $wasRunning = [bool](Get-BotProcess)
+        if ($wasRunning) { Stop-Bot }
+        # --hard 는 git 이 아는 파일만 되돌린다. .env·키·서버 기록·음원은 git 밖이라 그대로다.
+        & $git -C $Root reset --hard --quiet "origin/$UpdateBranch"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host '  ! 새 코드로 맞추지 못했습니다. 위 메시지를 Claude 에게 보여주세요.' -ForegroundColor Red
+            if ($wasRunning) { Start-Bot }
+            return
+        }
+        Write-Host '  · 코드 받기 완료' -ForegroundColor Green
+        Complete-Update -NeedNpm $true -NeedDeploy $true -WasRunning $wasRunning
         return
     }
 
