@@ -16,6 +16,8 @@ discord-bot/bot-admins.json
 !.env.example
 *.key
 *.pem
+# 백업(K번). 토큰이 들어 있다
+봇백업_*.zip
 
 # ── 남의 기록 · 올리지 않는다 ────────────────────────────
 # 레벨·출석·지갑·경고·생일, 그리고 익명 대조 기록까지 들어 있다.
@@ -34,6 +36,9 @@ tools/
 
 # ── 받은 것 · 음원 ───────────────────────────────────────
 downloads/
+# 업데이트용으로 받은 저장소 ZIP
+discord-bot-private*.zip
+적용됨_*.zip
 music/
 shared/downloads/
 shared/jobs/

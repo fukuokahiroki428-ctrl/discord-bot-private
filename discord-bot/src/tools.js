@@ -20,7 +20,7 @@ const TOOLS = {
     candidates: [path.join(WORKSPACE, 'tools', 'ffmpeg', 'bin', 'ffmpeg.exe'), fromApp('ffmpeg.exe')],
     versionArgs: ['-version'],
     required: true,
-    hint: 'tools\\ffmpeg\\bin\\ffmpeg.exe 가 없습니다. downloads\\ffmpeg.zip 을 tools\\ffmpeg 에 다시 풀어주세요.',
+    hint: 'tools\\ffmpeg\\bin\\ffmpeg.exe 가 없습니다. 처음 설치.bat 을 다시 실행하면 설치됩니다.',
   },
   ffprobe: {
     label: 'ffprobe',
@@ -53,10 +53,11 @@ const TOOLS = {
   },
   ollama: {
     label: 'Ollama',
-    candidates: ['D:\\ollama\\ollama.exe'],
+    // bot-control.ps1 과 같은 규칙: D 드라이브가 없는 PC 에서는 시스템 드라이브에 둔다
+    candidates: ['D:\\ollama\\ollama.exe', path.join(process.env.SystemDrive || 'C:', '\\', 'ollama', 'ollama.exe')],
     versionArgs: ['--version'],
     required: false,
-    hint: 'AI 대화 기능에만 필요합니다. D:\\ollama\\ollama.exe 를 확인하세요.',
+    hint: 'AI 대화 기능에만 필요합니다. 처음 설치.bat 을 다시 실행하면 설치됩니다.',
   },
 };
 
