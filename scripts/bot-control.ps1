@@ -720,19 +720,118 @@ function Find-Npm {
     return $null
 }
 
+# 받은 뒤 공통으로 할 일: 패키지 설치, 명령어 등록, 원래 켜져 있었으면 다시 켜기
+function Complete-Update {
+    param([bool]$NeedNpm, [bool]$NeedDeploy, [bool]$WasRunning)
+
+    $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
+
+    if ($NeedNpm) {
+        $npm = Find-Npm
+        if ($npm) {
+            Write-Host '  · 패키지 목록이 바뀌어 다시 설치합니다...'
+            Push-Location $BotDir
+            & $npm install --no-audit --no-fund
+            $npmOk = ($LASTEXITCODE -eq 0)
+            Pop-Location
+            if (-not $npmOk) { Write-Host '  ! 패키지 설치에 실패했습니다. 위 메시지를 Claude 에게 보여주세요.' -ForegroundColor Red }
+        } else {
+            Write-Host '  ! npm 을 찾지 못해 패키지를 설치하지 못했습니다.' -ForegroundColor Red
+        }
+    }
+
+    if ($NeedDeploy) {
+        Write-Host '  · 명령어를 디스코드에 다시 등록합니다...'
+        Push-Location $BotDir; & $NodeExe 'deploy-commands.js'; Pop-Location
+    }
+
+    if ($WasRunning) {
+        Start-Bot
+    } else {
+        Write-Host '  · 봇은 꺼져 있던 그대로 둡니다. 켜려면 1번.' -ForegroundColor DarkGray
+    }
+}
+
+# git 없이 GitHub 웹에서 받은 ZIP 으로 업데이트한다.
+# 저장소가 비공개라 스크립트가 직접 받을 수는 없다. 브라우저(로그인된 상태)에서
+# Code → Download ZIP 으로 받아두면, 다운로드 폴더에서 가장 최근 것을 찾아 반영한다.
+# ZIP 에는 git 에 안 올라가는 것(.env, 키, 서버 기록, 음원, node_modules)이 들어 있지 않으므로
+# 위에 덮어써도 그것들은 그대로 남는다.
+$RepoUrl = 'https://github.com/fukuokahiroki428-ctrl/discord-bot-private'
+
+function Update-FromZip {
+    $places = @((Join-Path $env:USERPROFILE 'Downloads'), $Root) | Where-Object { Test-Path $_ }
+    $zip = Get-ChildItem -Path $places -Filter 'discord-bot-private*.zip' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+    if (-not $zip) {
+        Write-Host '  받아둔 ZIP 이 없습니다. 이렇게 받아주세요:' -ForegroundColor Yellow
+        Write-Host ''
+        Write-Host "    1. 브라우저로 $RepoUrl 열기 (GitHub 로그인 필요)"
+        Write-Host '    2. 초록색 [Code] 버튼 → [Download ZIP]'
+        Write-Host '    3. 다운로드 폴더에 저장된 그대로 두고, 이 업데이트를 다시 실행'
+        return
+    }
+
+    Write-Host "  · 찾은 파일: $($zip.Name)  ($($zip.LastWriteTime.ToString('MM-dd HH:mm')) 에 받음)"
+    if (((Get-Date) - $zip.LastWriteTime).TotalHours -gt 24) {
+        Write-Host '  ! 받은 지 하루가 넘었습니다. 최신이 아닐 수 있습니다.' -ForegroundColor Yellow
+        if ((Read-Host '  그래도 이걸로 할까요? Y / 그만두려면 Enter') -notmatch '^[Yy]') { return }
+    }
+
+    $temp = Join-Path $env:TEMP "bot-update-$(Get-Random)"
+    try {
+        Expand-Archive -LiteralPath $zip.FullName -DestinationPath $temp -Force -ErrorAction Stop
+    } catch {
+        Write-Host "  ! 압축을 풀지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host '    받다가 끊겼을 수 있습니다. ZIP 을 지우고 다시 받아주세요.'
+        return
+    }
+
+    try {
+        # GitHub ZIP 은 안에 "저장소이름-브랜치" 폴더가 하나 있다
+        $src = Get-ChildItem $temp -Directory | Select-Object -First 1
+        if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'discord-bot\src\index.js'))) {
+            Write-Host '  ! 이 ZIP 은 봇 코드가 아닌 것 같습니다. 저장소 페이지에서 다시 받아주세요.' -ForegroundColor Red
+            return
+        }
+
+        $lockNew = Join-Path $src.FullName 'discord-bot\package-lock.json'
+        $lockOld = Join-Path $BotDir 'package-lock.json'
+        $needNpm = (-not (Test-Path (Join-Path $BotDir 'node_modules'))) -or
+                   (-not (Test-Path $lockOld)) -or
+                   ((Get-FileHash $lockNew).Hash -ne (Get-FileHash $lockOld).Hash)
+
+        # 켜진 채로 파일을 바꾸면 옛 코드와 새 코드가 섞여 돈다
+        $wasRunning = [bool](Get-BotProcess)
+        if ($wasRunning) { Stop-Bot }
+
+        Write-Host '  · 새 코드로 덮어쓰는 중...'
+        $null = robocopy $src.FullName $Root /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP
+        if ($LASTEXITCODE -ge 8) {
+            Write-Host "  ! 파일 복사에 실패했습니다 (robocopy $LASTEXITCODE). 파일이 열려 있으면 닫고 다시 해보세요." -ForegroundColor Red
+            if ($wasRunning) { Start-Bot }
+            return
+        }
+        Write-Host '  · 코드 받기 완료' -ForegroundColor Green
+
+        # 같은 ZIP 을 다음에 또 반영하지 않게 표시해둔다
+        Rename-Item -LiteralPath $zip.FullName -NewName "적용됨_$($zip.Name)" -ErrorAction SilentlyContinue
+
+        # 명령어가 바뀌었는지 가려내려면 파일을 일일이 비교해야 한다. 등록은 몇 초면 끝나므로 그냥 한다.
+        Complete-Update -NeedNpm $needNpm -NeedDeploy $true -WasRunning $wasRunning
+    } finally {
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Update-Bot {
     Write-Title '업데이트 (GitHub 에서 최신 코드 받기)'
 
+    # git 으로 연결된 폴더면 git 으로, 아니면 브라우저로 받은 ZIP 으로 한다
     $git = Find-Git
-    if (-not $git) {
-        Write-Host '  ! git 이 없습니다. 한 번만 설치하면 됩니다:' -ForegroundColor Red
-        Write-Host '      winget install --id Git.Git -e'
-        Write-Host '    설치한 뒤 이 창을 닫았다가 다시 여세요.'
-        return
-    }
-    if (-not (Test-Path (Join-Path $Root '.git'))) {
-        Write-Host "  ! 이 폴더가 GitHub 저장소와 연결돼 있지 않습니다: $Root" -ForegroundColor Red
-        Write-Host '    처음 한 번 연결이 필요합니다. Claude 에게 "업데이트 연결 방법" 을 물어보세요.'
+    if (-not $git -or -not (Test-Path (Join-Path $Root '.git'))) {
+        Update-FromZip
         return
     }
 
@@ -788,32 +887,7 @@ function Update-Bot {
     }
     Write-Host '  · 코드 받기 완료' -ForegroundColor Green
 
-    $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
-
-    if ($needNpm) {
-        $npm = Find-Npm
-        if ($npm) {
-            Write-Host '  · 패키지 목록이 바뀌어 다시 설치합니다...'
-            Push-Location $BotDir
-            & $npm install --no-audit --no-fund
-            $npmOk = ($LASTEXITCODE -eq 0)
-            Pop-Location
-            if (-not $npmOk) { Write-Host '  ! 패키지 설치에 실패했습니다. 위 메시지를 Claude 에게 보여주세요.' -ForegroundColor Red }
-        } else {
-            Write-Host '  ! npm 을 찾지 못해 패키지를 설치하지 못했습니다.' -ForegroundColor Red
-        }
-    }
-
-    if ($needDeploy) {
-        Write-Host '  · 명령어가 바뀌어 디스코드에 다시 등록합니다...'
-        Push-Location $BotDir; & $NodeExe 'deploy-commands.js'; Pop-Location
-    }
-
-    if ($wasRunning) {
-        Start-Bot
-    } else {
-        Write-Host '  · 봇은 꺼져 있던 그대로 둡니다. 켜려면 1번.' -ForegroundColor DarkGray
-    }
+    Complete-Update -NeedNpm $needNpm -NeedDeploy $needDeploy -WasRunning $wasRunning
 }
 
 function Show-Menu {
