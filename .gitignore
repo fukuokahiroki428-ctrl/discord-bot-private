@@ -29,6 +29,7 @@ discord-bot/logs/
 # ── 다른 프로젝트 · 자기 저장소가 따로 있다 ──────────────
 Predormition/
 Predormition-src/
+Predormition 켜기.bat
 
 # ── 런타임 · 받으면 되는 것 (수백 MB) ────────────────────
 node_modules/

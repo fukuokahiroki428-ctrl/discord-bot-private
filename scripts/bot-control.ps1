@@ -57,7 +57,27 @@ function Start-Ollama {
     Write-Host '  ! Ollama 응답이 늦습니다 (AI 대화가 잠시 안 될 수 있습니다)' -ForegroundColor Yellow
 }
 
+# 자동 시작의 "로그온 시" 와 "5분마다 확인" 이 같은 순간에 돌면, 둘 다 봇이 꺼져 있다고 보고
+# 봇을 두 개 켤 수 있다. 그러면 뒤에 켜진 쪽이 데이터 파일을 못 열고
+# 'database is locked' 로 죽는다. 켜는 일은 한 번에 하나만 하게 한다.
 function Start-Bot {
+    $mutex = New-Object System.Threading.Mutex($false, 'Local\DiscordBot-Start')
+    $mine = $false
+    try {
+        try { $mine = $mutex.WaitOne(0) }
+        catch [System.Threading.AbandonedMutexException] { $mine = $true } # 앞서 켜던 창이 강제로 닫힌 경우
+        if (-not $mine) {
+            Write-Host '  · 다른 곳에서 봇을 켜는 중이라 건너뜁니다' -ForegroundColor DarkGray
+            return
+        }
+        Start-BotCore
+    } finally {
+        if ($mine) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+function Start-BotCore {
     Write-Title '봇 켜기'
 
     $running = Get-BotProcess
