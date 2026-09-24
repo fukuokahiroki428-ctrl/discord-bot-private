@@ -690,6 +690,132 @@ function Set-Presence {
     }
 }
 
+# GitHub 에 올라온 최신 코드를 받아 반영한다.
+# 코드는 클라우드(Claude Code)에서 고쳐 GitHub 에 올리고, 이 PC 는 받기만 한다.
+# 이 PC 에서 파일을 직접 고친 게 있으면 덮어쓰지 않고 멈춘다.
+$UpdateBranch = 'main'
+
+function Find-Git {
+    $cmd = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($p in @(
+        (Join-Path $Root 'tools\git\cmd\git.exe'),
+        (Join-Path $env:ProgramFiles 'Git\cmd\git.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe')
+    )) {
+        if ($p -and (Test-Path $p)) { return $p }
+    }
+    return $null
+}
+
+function Find-Npm {
+    foreach ($p in @(
+        (Join-Path $Root 'tools\nodejs\npm.cmd'),
+        (Join-Path $Root 'tools\npm-global\npm.cmd')
+    )) {
+        if (Test-Path $p) { return $p }
+    }
+    $cmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+function Update-Bot {
+    Write-Title '업데이트 (GitHub 에서 최신 코드 받기)'
+
+    $git = Find-Git
+    if (-not $git) {
+        Write-Host '  ! git 이 없습니다. 한 번만 설치하면 됩니다:' -ForegroundColor Red
+        Write-Host '      winget install --id Git.Git -e'
+        Write-Host '    설치한 뒤 이 창을 닫았다가 다시 여세요.'
+        return
+    }
+    if (-not (Test-Path (Join-Path $Root '.git'))) {
+        Write-Host "  ! 이 폴더가 GitHub 저장소와 연결돼 있지 않습니다: $Root" -ForegroundColor Red
+        Write-Host '    처음 한 번 연결이 필요합니다. Claude 에게 "업데이트 연결 방법" 을 물어보세요.'
+        return
+    }
+
+    $branch = (& $git -C $Root rev-parse --abbrev-ref HEAD 2>$null)
+    if ($branch -ne $UpdateBranch) {
+        Write-Host "  ! 지금 '$branch' 브랜치에 있습니다. '$UpdateBranch' 에서만 업데이트합니다." -ForegroundColor Red
+        Write-Host "      git -C `"$Root`" checkout $UpdateBranch"
+        return
+    }
+
+    Write-Host '  · GitHub 확인 중...'
+    & $git -C $Root fetch origin $UpdateBranch 2>&1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '  ! GitHub 에서 받지 못했습니다. 인터넷 연결이나 GitHub 로그인을 확인하세요.' -ForegroundColor Red
+        return
+    }
+
+    $incoming = @(& $git -C $Root log --oneline "HEAD..origin/$UpdateBranch")
+    if ($incoming.Count -eq 0) {
+        Write-Host '  · 이미 최신입니다.' -ForegroundColor Green
+        return
+    }
+
+    # 받을 파일과 겹치든 안 겹치든, 고친 게 있으면 사람이 먼저 보게 한다
+    $dirty = @(& $git -C $Root status --porcelain --untracked-files=no)
+    if ($dirty.Count -gt 0) {
+        Write-Host '  ! 이 PC 에서 고친 파일이 있어서 멈췄습니다 (덮어쓰면 고친 내용이 사라집니다):' -ForegroundColor Red
+        $dirty | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+        Write-Host '    이 목록을 Claude 에게 보여주고 어떻게 할지 물어보세요.'
+        return
+    }
+
+    Write-Host ''
+    Write-Host "  새로 받을 변경 $($incoming.Count)개:" -ForegroundColor Cyan
+    $incoming | ForEach-Object { Write-Host "    $_" }
+    Write-Host ''
+
+    $changed    = @(& $git -C $Root diff --name-only HEAD "origin/$UpdateBranch")
+    $needNpm    = [bool]($changed | Where-Object { $_ -match '^discord-bot/package(-lock)?\.json$' })
+    $needDeploy = [bool]($changed | Where-Object { $_ -match '^discord-bot/(src/(commands|context)/|deploy-commands\.js$)' })
+
+    # 켜진 채로 파일을 바꾸면 옛 코드와 새 코드가 섞여 돈다.
+    # npm 도 봇이 쥐고 있는 파일은 바꾸지 못하므로 먼저 끈다.
+    $wasRunning = [bool](Get-BotProcess)
+    if ($wasRunning) { Stop-Bot }
+
+    & $git -C $Root merge --ff-only "origin/$UpdateBranch" 2>&1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '  ! 자동으로 합치지 못했습니다. 이 PC 에서 따로 커밋한 것이 있는 것 같습니다.' -ForegroundColor Red
+        Write-Host '    위 메시지를 Claude 에게 보여주세요. 봇은 원래 코드 그대로입니다.'
+        if ($wasRunning) { Start-Bot }
+        return
+    }
+    Write-Host '  · 코드 받기 완료' -ForegroundColor Green
+
+    $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
+
+    if ($needNpm) {
+        $npm = Find-Npm
+        if ($npm) {
+            Write-Host '  · 패키지 목록이 바뀌어 다시 설치합니다...'
+            Push-Location $BotDir
+            & $npm install --no-audit --no-fund
+            $npmOk = ($LASTEXITCODE -eq 0)
+            Pop-Location
+            if (-not $npmOk) { Write-Host '  ! 패키지 설치에 실패했습니다. 위 메시지를 Claude 에게 보여주세요.' -ForegroundColor Red }
+        } else {
+            Write-Host '  ! npm 을 찾지 못해 패키지를 설치하지 못했습니다.' -ForegroundColor Red
+        }
+    }
+
+    if ($needDeploy) {
+        Write-Host '  · 명령어가 바뀌어 디스코드에 다시 등록합니다...'
+        Push-Location $BotDir; & $NodeExe 'deploy-commands.js'; Pop-Location
+    }
+
+    if ($wasRunning) {
+        Start-Bot
+    } else {
+        Write-Host '  · 봇은 꺼져 있던 그대로 둡니다. 켜려면 1번.' -ForegroundColor DarkGray
+    }
+}
+
 function Show-Menu {
     while ($true) {
         Clear-Host
@@ -710,6 +836,7 @@ function Show-Menu {
         Write-Host '  C. AI 토큰 확인'
         Write-Host '  P. 제어판 열기 (브라우저 GUI)'
         Write-Host '  T. 봇 표시 바꾸기 (게임 중 / 방송 중 ...)'
+        Write-Host '  U. 업데이트 (GitHub 에서 최신 코드 받고 재시작)'
         Write-Host '  0. 닫기'
         Write-Host ''
         $choice = Read-Host '  번호 입력'
@@ -741,6 +868,7 @@ function Show-Menu {
             { $_ -eq 'C' -or $_ -eq 'c' } { Show-AiKeys }
             { $_ -eq 'P' -or $_ -eq 'p' } { Open-Panel; Read-Host "`n  Enter를 누르면 돌아갑니다" }
             { $_ -eq 'T' -or $_ -eq 't' } { Set-Presence }
+            { $_ -eq 'U' -or $_ -eq 'u' } { Update-Bot; Read-Host "`n  Enter를 누르면 돌아갑니다" }
             '0' { return }
             default { }
         }
@@ -753,5 +881,6 @@ switch ($Action.ToLower()) {
     'restart' { Stop-Bot; Start-Sleep -Seconds 2; Start-Bot }
     'status'  { Show-Status }
     'log'     { Show-Log }
+    'update'  { Update-Bot }
     default   { Show-Menu }
 }
