@@ -1,0 +1,48 @@
+# 디스코드 봇 작업 공간.
+#
+# 이 목록은 "안 올려도 되는 것"이 아니라 "올리면 안 되는 것" 부터 적었다.
+# 새 파일을 만들 때는 여기 걸리는지 먼저 확인할 것.
+
+# ── 비밀 · 절대 올리지 않는다 ────────────────────────────
+# 봇 토큰. 이게 새면 남이 이 봇으로 아무 짓이나 할 수 있다.
+discord-bot/.env
+# AI 공급자 키(Groq 등). 새면 남이 내 할당량을 쓴다.
+discord-bot/ai-providers.json
+# 이 PC 에서 봇 전체 설정을 만질 수 있는 사람들의 디스코드 ID.
+discord-bot/bot-admins.json
+# 혹시 다른 이름으로 만들어도 걸리게
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# ── 남의 기록 · 올리지 않는다 ────────────────────────────
+# 레벨·출석·지갑·경고·생일, 그리고 익명 대조 기록까지 들어 있다.
+# 서버 사람들의 기록이므로 공개 저장소든 비공개든 올릴 것이 아니다.
+discord-bot/data/
+discord-bot/logs/
+*.log
+
+# ── 다른 프로젝트 · 자기 저장소가 따로 있다 ──────────────
+Predormition/
+Predormition-src/
+
+# ── 런타임 · 받으면 되는 것 (수백 MB) ────────────────────
+node_modules/
+tools/
+
+# ── 받은 것 · 음원 ───────────────────────────────────────
+downloads/
+music/
+shared/downloads/
+shared/jobs/
+
+# ── 잡동사니 ─────────────────────────────────────────────
+# 목소리 되는지 한 번 확인하려고 만든 것
+discord-bot/_ttsprobe.js
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini
+.DS_Store

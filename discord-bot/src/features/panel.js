@@ -1,0 +1,153 @@
+// 봇 제어판 (브라우저로 여는 GUI).
+//
+// 따로 프로그램을 깔지 않으려고 봇 안에 작은 웹 서버를 띄운다.
+// 새 패키지도 필요 없다 — node 에 들어 있는 http 만 쓴다.
+//
+// 안전에 관하여:
+//   - 127.0.0.1 에만 붙는다. 같은 공유기의 다른 기기에서도 닿지 않는다.
+//   - 켤 때 만들어지는 열쇠말이 주소에 있어야 열린다.
+//   - 토큰과 API 키는 어떤 응답에도 넣지 않는다 (panel-api.js 참고).
+const http = require('node:http');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const api = require('./panel-api');
+const { PAGE } = require('./panel-ui');
+
+let server = null;
+let token = null;
+let port = 0;
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 256 * 1024) {
+        reject(new Error('보낸 내용이 너무 큽니다.'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('내용을 읽지 못했습니다.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** 주소 하나를 어떻게 처리할지. 없는 주소면 null. */
+async function route(client, req, here) {
+  const p = here.pathname;
+
+  if (req.method === 'GET' && p === '/api/state') return api.state(client);
+  if (req.method === 'GET' && p === '/api/log') return { lines: api.readLog(300) };
+
+  if (req.method === 'GET' && p.startsWith('/api/download/')) {
+    return api.downloadState(p.slice('/api/download/'.length));
+  }
+
+  if (req.method === 'GET' && p.startsWith('/api/stats/')) {
+    // 열쇠말이 이미 ?k= 로 붙어 있어서, 기간을 물음표 뒤에 또 붙이면 섞인다.
+    // 그래서 /api/stats/<서버>/<기간> 처럼 경로로 넘긴다.
+    const [guildId, days] = p.slice('/api/stats/'.length).split('/');
+    return api.guildStats(client, guildId, Number(days) || 14);
+  }
+
+  if (req.method === 'GET' && p.startsWith('/api/guild/')) {
+    return api.guildSettings(client, p.slice('/api/guild/'.length));
+  }
+
+  if (req.method === 'POST') {
+    const body = await readBody(req);
+    switch (p) {
+      case '/api/presence':
+        return api.setPresence(client, body);
+      case '/api/profile':
+        return api.setProfile(client, body);
+      case '/api/music':
+        return api.controlMusic(client, body);
+      case '/api/ai':
+        return api.controlAi(body);
+      case '/api/download':
+        return api.startDownload(body);
+      case '/api/nickname':
+        return api.setNickname(client, body);
+      case '/api/link':
+        return api.setLinkChannel(client, body);
+      case '/api/app-job':
+        return api.submitToApp(body);
+      default:
+        return null;
+    }
+  }
+  return null;
+}
+
+function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
+  if (server) return { url: url(), port };
+
+  token = crypto.randomBytes(16).toString('hex');
+
+  server = http.createServer(async (req, res) => {
+    const here = new URL(req.url, 'http://127.0.0.1');
+    const send = (code, type, body) => {
+      res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
+      res.end(body);
+    };
+
+    // 열쇠말이 맞지 않으면 아무것도 보여주지 않는다
+    if (here.searchParams.get('k') !== token) {
+      return send(403, 'text/plain; charset=utf-8', '열쇠말이 맞지 않습니다.');
+    }
+
+    if (req.method === 'GET' && here.pathname === '/') {
+      return send(200, 'text/html; charset=utf-8', PAGE);
+    }
+
+    try {
+      const result = await route(client, req, here);
+      if (result === null) return send(404, 'application/json', JSON.stringify({ error: '없는 주소입니다.' }));
+      return send(200, 'application/json', JSON.stringify(result));
+    } catch (err) {
+      // 제어판에서 난 오류가 봇을 멈추게 두지 않는다
+      console.error(`[제어판] ${here.pathname} — ${err.message}`);
+      return send(400, 'application/json', JSON.stringify({ error: err.message }));
+    }
+  });
+
+  server.on('error', (err) => {
+    console.error(`[제어판] 열지 못했습니다 — ${err.message}`);
+    server = null;
+  });
+
+  // 127.0.0.1 로 묶는다. 이러면 이 PC 밖에서는 아예 닿을 수 없다.
+  server.listen(wanted, '127.0.0.1', () => {
+    port = server.address().port;
+    const file = path.join(__dirname, '..', '..', 'logs', 'panel-url.txt');
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${url()}\n`);
+    } catch {
+      // 파일로 못 남겨도 콘솔에는 찍힌다
+    }
+    console.log(`   제어판: ${url()}`);
+  });
+
+  return { url: url(), port: wanted };
+}
+
+function url() {
+  return `http://127.0.0.1:${port || 5123}/?k=${token}`;
+}
+
+function stop() {
+  server?.close();
+  server = null;
+}
+
+module.exports = { start, stop, url };

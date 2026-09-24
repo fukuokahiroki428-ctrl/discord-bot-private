@@ -1,0 +1,291 @@
+// 유튜브 음원 받기.
+//
+// 스트리밍으로 바로 트는 대신 music 폴더에 받아두고 로컬 파일로 재생한다.
+// 이렇게 하는 이유:
+//   1) 네트워크가 잠깐 막혀도 소리가 끊기지 않는다 (스트리밍의 가장 흔한 끊김 원인)
+//   2) 한 번 받아두면 다음부터는 곧바로 재생된다
+//   3) /재생 자동완성 목록에 그대로 올라온다
+//
+// yt-dlp 는 유튜브 페이지의 자바스크립트를 돌려야 제대로 된 음질을 찾아낸다.
+// 따로 런타임을 깔지 않고 이미 있는 번들 Node 를 쓰게 한다.
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFile } = require('node:child_process');
+const tools = require('../tools');
+
+const MUSIC_DIR = process.env.MUSIC_DIR || path.join(__dirname, '..', '..', '..', 'music');
+const DOWNLOAD_DIR = path.join(MUSIC_DIR, '받은 음원');
+
+const YOUTUBE = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com\/(watch|shorts|playlist)|youtu\.be\/)/i;
+
+// 윈도우 파일 이름에 못 쓰는 글자. 공백과 하이픈은 제목이 뭉개지므로 남긴다.
+const ILLEGAL = ['<', '>', ':', '"', '/', '|', '?', '*', String.fromCharCode(92)];
+
+function isYoutube(text) {
+  return YOUTUBE.test(String(text ?? '').trim());
+}
+
+/**
+ * yt-dlp 가 다뤄볼 만한 주소인가.
+ *
+ * yt-dlp 는 1700곳이 넘는 사이트를 안다 (니코니코동화·빌리빌리·트위치·밴드캠프 등).
+ * 어디까지 되는지 목록으로 들고 있어봐야 금방 낡으므로, http(s) 주소면 일단 맡겨보고
+ * 안 되면 그때 다른 방법으로 넘긴다.
+ */
+function canTry(text) {
+  const value = String(text ?? '').trim();
+  return /^https?:\/\//i.test(value);
+}
+
+function tool(label) {
+  return tools.probeAll().find((t) => t.label === label);
+}
+
+function ytdlpPath() {
+  const found = tool('yt-dlp');
+  if (!found?.ok) throw new Error('yt-dlp 를 찾을 수 없습니다. [봇 관리] 7번(도구 갱신)을 해보세요.');
+  return found.path;
+}
+
+/**
+ * yt-dlp 에 항상 붙이는 옵션.
+ *
+ * yt-dlp 는 유튜브 페이지의 자바스크립트를 돌려야 좋은 음질을 찾아낸다.
+ * 원래는 Deno 를 쓰는데, Predormition 이 깔려 있으면 그 안에 Deno 가 있으므로 그걸 쓰고,
+ * 없으면 봇이 쓰는 Node 로 대신한다. 둘 다 없으면 저음질만 잡히지만 재생은 된다.
+ */
+function baseArgs() {
+  const args = ['--no-playlist', '--no-warnings', '--no-progress'];
+
+  const deno = tool('Deno');
+  if (deno?.ok) {
+    args.push('--js-runtimes', `deno:${deno.path}`);
+  } else if (process.execPath && fs.existsSync(process.execPath)) {
+    args.push('--js-runtimes', `node:${process.execPath}`);
+  }
+  return args;
+}
+
+// 유튜브는 멀쩡히 되다가도 가끔 403 을 뱉는다. 잠깐 뒤 다시 하면 대개 된다.
+// 한 번 실패했다고 포기하면 "되다 안 되다" 하는 것처럼 보인다.
+const RETRYABLE = /HTTP Error 4(03|29)|unable to download video data|Connection reset|timed out|Temporary failure/i;
+
+function runOnce(args, { timeout = 300000 } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      ytdlpPath(),
+      args,
+      { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (!err) return resolve(String(stdout).trim());
+
+        const text = String(stderr || err.message);
+        // 흔한 실패는 알아들을 수 있는 말로 바꿔준다
+        if (/Sign in to confirm|not a bot/i.test(text)) {
+          return reject(new Error('유튜브가 이 요청을 막았습니다. 잠시 뒤 다시 시도해주세요.'));
+        }
+        if (/Video unavailable|Private video/i.test(text)) {
+          return reject(new Error('비공개이거나 삭제된 영상입니다.'));
+        }
+        if (/age.?restricted|confirm your age/i.test(text)) {
+          return reject(new Error('연령 제한이 걸린 영상이라 받을 수 없습니다.'));
+        }
+        if (err.killed) {
+          return reject(new Error('시간이 너무 오래 걸려 그만두었습니다.'));
+        }
+        const last = text.split('\n').filter(Boolean).pop();
+        const error = new Error((last ?? '알 수 없는 오류').slice(0, 200));
+        error.retryable = RETRYABLE.test(text);
+        return reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * 실패하면 잠깐 쉬었다 다시 해본다.
+ * 유튜브가 가끔 403 을 뱉는데, 여기서 포기하면 사용자에게는
+ * "됐다 안 됐다" 하는 것으로 보인다. 실제로 다시 하면 대개 된다.
+ */
+async function run(args, options = {}) {
+  const tries = options.tries ?? 3;
+  let last;
+
+  for (let i = 1; i <= tries; i++) {
+    try {
+      return await runOnce(args, options);
+    } catch (err) {
+      last = err;
+      if (!err.retryable || i === tries) break;
+      console.warn(`[받기] ${i}번째 실패, 다시 해봅니다 — ${err.message}`);
+      await new Promise((r) => setTimeout(r, i * 2000));
+    }
+  }
+  throw last;
+}
+
+/** 받기 전에 제목·길이를 먼저 확인한다. */
+async function info(url) {
+  const out = await run(
+    [
+      ...baseArgs(),
+      '--skip-download',
+      '--print',
+      '%(title)s\t%(duration)s\t%(uploader)s\t%(extractor_key)s',
+      url,
+    ],
+    { timeout: 60000 },
+  );
+  const [title, duration, uploader, site] = out.split('\t');
+  return {
+    title: title || '제목 없음',
+    seconds: Number(duration) || 0,
+    uploader: uploader || '알 수 없음',
+    site: site || '알 수 없음',
+  };
+}
+
+/** 윈도우 파일 이름으로 쓸 수 있게 다듬는다. */
+function safeName(text) {
+  const kept = String(text)
+    .split('')
+    .filter((c) => c.charCodeAt(0) >= 32 && !ILLEGAL.includes(c))
+    .join('');
+
+  return kept
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\.+$/, '') // 윈도우는 점으로 끝나는 이름을 싫어한다
+    .slice(0, 120)
+    .trim();
+}
+
+// 음악용으로 받을 때 쓰는 형식.
+//
+// 원래 opus 로 받았다. 유튜브 원본이 opus 이고 디스코드 음성도 opus 라
+// 다시 묶지 않아 음질에 유리하기 때문이다. 그런데 재생기가 opus 파일의
+// 길이를 읽지 못해 어디서나 0:00 으로 떴다 (곡이 언제 끝나는지도 모른다).
+// mp3 는 길이가 제대로 읽히고 어디서든 열린다. 그래서 mp3 로 받는다.
+const AUDIO_FORMAT = 'mp3';
+
+/** 이미 받아둔 파일이 있으면 그 경로. 예전에 opus 로 받아둔 것도 찾아준다. */
+function existing(title) {
+  const base = path.join(DOWNLOAD_DIR, safeName(title));
+  for (const ext of [AUDIO_FORMAT, 'opus', 'm4a']) {
+    const target = `${base}.${ext}`;
+    if (fs.existsSync(target)) return target;
+  }
+  return null;
+}
+
+/** 음원을 받아 music 폴더 아래 "받은 음원" 에 넣는다. */
+async function download(url, { onStart } = {}) {
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+
+  const meta = await info(url);
+  const already = existing(meta.title);
+  if (already) return { ...meta, path: already, cached: true };
+
+  onStart?.(meta);
+
+  const ffmpeg = tool('ffmpeg');
+  const args = [
+    ...baseArgs(),
+    '-f',
+    'bestaudio/best',
+    '--extract-audio',
+    '--audio-format',
+    AUDIO_FORMAT,
+    '--audio-quality',
+    '0', // lame 최고 품질(VBR V0). 이때 붙는 헤더 덕에 재생 길이도 제대로 읽힌다
+    '--embed-metadata',
+  ];
+  if (ffmpeg?.ok) args.push('--ffmpeg-location', path.dirname(ffmpeg.path));
+  args.push('-o', path.join(DOWNLOAD_DIR, `${safeName(meta.title)}.%(ext)s`), url);
+
+  await run(args);
+
+  const made = existing(meta.title);
+  if (!made) throw new Error('받기는 했는데 파일을 찾지 못했습니다.');
+  return { ...meta, path: made, cached: false };
+}
+
+/**
+ * 영상이나 음원을 받아 원하는 폴더에 넣는다. (음악용 download 와 달리 목적지를 고른다)
+ *
+ * mode:
+ *   audio - 소리만 (opus)
+ *   video - 영상 (mp4 로 맞춰서 디스코드에서 바로 재생되게)
+ *   best  - 가장 좋은 것 그대로
+ */
+async function fetchMedia(
+  url,
+  dir,
+  { mode = 'video', height = 720, maxSeconds = 3600, maxBytes = 500 * 1024 * 1024, onStart } = {},
+) {
+  fs.mkdirSync(dir, { recursive: true });
+
+  const meta = await info(url);
+  if (meta.seconds > maxSeconds) {
+    throw new Error(
+      `너무 깁니다 (${formatSeconds(meta.seconds)}). ${formatSeconds(maxSeconds)} 까지만 받습니다.`,
+    );
+  }
+  onStart?.(meta);
+
+  const ffmpeg = tool('ffmpeg');
+  const args = [...baseArgs()];
+
+  if (mode === 'audio') {
+    args.push('-f', 'bestaudio/best', '--extract-audio',
+      '--audio-format', AUDIO_FORMAT, '--audio-quality', '0');
+  } else if (mode === 'video') {
+    // 화질을 안 묶으면 4K 를 받아버린다. 디스코드에 올리지도 못할 것을 받을 이유가 없다.
+    // 디스코드에서 미리보기가 되려면 mp4(h264+aac) 여야 한다.
+    const cap = height ? `[height<=${height}]` : '';
+    args.push(
+      '-f',
+      `bestvideo${cap}[ext=mp4]+bestaudio[ext=m4a]/best${cap}[ext=mp4]/best${cap}/best`,
+      '--merge-output-format',
+      'mp4',
+    );
+  }
+
+  // 실수로 거대한 파일을 끌어오지 않게 막아둔다
+  if (maxBytes) args.push('--max-filesize', String(maxBytes));
+  args.push('--embed-metadata', '--no-part');
+  if (ffmpeg?.ok) args.push('--ffmpeg-location', path.dirname(ffmpeg.path));
+
+  // 파일 이름을 미리 정해두면 어떤 확장자로 떨어졌는지 찾기 쉽다
+  const base = safeName(meta.title) || 'download';
+  args.push('-o', path.join(dir, `${base}.%(ext)s`), url);
+
+  const before = new Set(fs.readdirSync(dir));
+  await run(args);
+
+  const made = fs
+    .readdirSync(dir)
+    .filter((f) => !before.has(f) && f.startsWith(base))
+    .map((f) => path.join(dir, f));
+
+  if (!made.length) throw new Error('받기는 했는데 파일을 찾지 못했습니다.');
+  return { ...meta, files: made };
+}
+
+function formatSeconds(total) {
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}분 ${String(s).padStart(2, '0')}초`;
+}
+
+module.exports = {
+  isYoutube,
+  canTry,
+  info,
+  download,
+  fetchMedia,
+  existing,
+  safeName,
+  formatSeconds,
+  DOWNLOAD_DIR,
+};

@@ -1,0 +1,757 @@
+﻿param([string]$Action = 'menu')
+
+$ErrorActionPreference = 'Continue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$ScriptDir  = $PSScriptRoot
+$ScriptPath = Join-Path $PSScriptRoot 'bot-control.ps1'
+$Root      = Split-Path -Parent $PSScriptRoot
+$BotDir    = Join-Path $Root 'discord-bot'
+$NodeExe   = Join-Path $Root 'tools\nodejs\node.exe'
+$FfmpegBin = Join-Path $Root 'tools\ffmpeg\bin'
+$LogDir    = Join-Path $BotDir 'logs'
+$BotLog    = Join-Path $LogDir 'bot.log'
+$BotErrLog = Join-Path $LogDir 'bot-error.log'
+$OllamaExe = 'D:\ollama\ollama.exe'
+$OllamaDir = 'D:\ollama'
+
+function Write-Title($text) {
+    Write-Host ''
+    Write-Host ('═' * 46) -ForegroundColor DarkCyan
+    Write-Host "  $text" -ForegroundColor Cyan
+    Write-Host ('═' * 46) -ForegroundColor DarkCyan
+}
+
+function Get-BotProcess {
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*src\index.js*' }
+}
+
+function Get-OllamaProcess {
+    Get-Process ollama -ErrorAction SilentlyContinue
+}
+
+function Test-OllamaApi {
+    try {
+        $null = Invoke-RestMethod 'http://127.0.0.1:11434/api/tags' -TimeoutSec 5
+        return $true
+    } catch { return $false }
+}
+
+function Start-Ollama {
+    if (Get-OllamaProcess) { Write-Host '  · Ollama: 이미 켜져 있습니다' -ForegroundColor DarkGray; return }
+    if (-not (Test-Path $OllamaExe)) { Write-Host '  ! Ollama를 찾을 수 없습니다 (AI 대화만 안 됩니다)' -ForegroundColor Yellow; return }
+
+    New-Item -ItemType Directory -Force (Join-Path $OllamaDir 'logs') | Out-Null
+    $env:OLLAMA_MODELS = Join-Path $OllamaDir 'models'
+    Start-Process -FilePath $OllamaExe -ArgumentList 'serve' -WindowStyle Hidden `
+        -RedirectStandardOutput (Join-Path $OllamaDir 'logs\out.log') `
+        -RedirectStandardError  (Join-Path $OllamaDir 'logs\err.log')
+
+    for ($i = 0; $i -lt 15; $i++) {
+        Start-Sleep -Seconds 1
+        if (Test-OllamaApi) { Write-Host '  · Ollama 켜짐 (AI 대화 가능)' -ForegroundColor Green; return }
+    }
+    Write-Host '  ! Ollama 응답이 늦습니다 (AI 대화가 잠시 안 될 수 있습니다)' -ForegroundColor Yellow
+}
+
+function Start-Bot {
+    Write-Title '봇 켜기'
+
+    $running = Get-BotProcess
+    if ($running) {
+        Write-Host "  · 봇이 이미 켜져 있습니다 (PID $($running.ProcessId -join ', '))" -ForegroundColor Yellow
+        Write-Host '    다시 켜려면 [봇 끄기]를 먼저 하거나 [재시작]을 쓰세요.'
+        return
+    }
+
+    if (-not (Test-Path $NodeExe)) { Write-Host "  ! Node.js가 없습니다: $NodeExe" -ForegroundColor Red; return }
+    if (-not (Test-Path (Join-Path $BotDir '.env'))) { Write-Host '  ! .env 파일이 없습니다' -ForegroundColor Red; return }
+
+    Start-Ollama
+
+    New-Item -ItemType Directory -Force $LogDir | Out-Null
+    $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
+
+    # Start-Process 는 리다이렉트할 때 파일을 덮어쓴다. 그대로 두면 봇이 죽어서
+    # 자동으로 다시 켜졌을 때 죽은 이유가 지워져버리므로, 켜기 직전에 옮겨둔다.
+    foreach ($f in @($BotLog, $BotErrLog)) {
+        if ((Test-Path $f) -and ((Get-Item $f).Length -gt 0)) {
+            Move-Item $f "$f.1" -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $proc = Start-Process -FilePath $NodeExe -ArgumentList 'src\index.js' `
+        -WorkingDirectory $BotDir -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $BotLog -RedirectStandardError $BotErrLog
+
+    Write-Host '  · 봇을 켜는 중...' -NoNewline
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Seconds 1
+        Write-Host '.' -NoNewline
+        if (-not (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) {
+            Write-Host ''
+            Write-Host '  ! 봇이 곧바로 꺼졌습니다. 오류 내용:' -ForegroundColor Red
+            Get-Content $BotErrLog -Encoding UTF8 -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
+            Get-Content $BotLog -Encoding UTF8 -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
+            return
+        }
+        if ((Get-Content $BotLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -match '로그인 완료') { break }
+    }
+    Write-Host ''
+
+    if (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue) {
+        Write-Host "  · 봇이 켜졌습니다 (PID $($proc.Id))" -ForegroundColor Green
+        Get-Content $BotLog -Encoding UTF8 -ErrorAction SilentlyContinue |
+            Select-String '로그인 완료|명령어 \d+개|AI:' |
+            ForEach-Object { Write-Host "    $($_.Line.Trim())" -ForegroundColor DarkGray }
+        Write-Host ''
+        Write-Host '  이 창을 닫아도 봇은 계속 켜져 있습니다.' -ForegroundColor DarkGray
+    }
+}
+
+# $Interactive 는 사람이 메뉴에서 고른 경우에만 붙인다.
+# 이게 없으면 아래 Read-Host 가 자동 실행(작업 스케줄러, 다른 스크립트에서 호출)에서
+# 아무도 답해주지 않는 물음을 기다리며 영원히 멈춘다 — 봇이 꺼진 채로.
+function Stop-Bot {
+    param([switch]$Interactive)
+
+    Write-Title '봇 끄기'
+
+    $running = Get-BotProcess
+    if (-not $running) {
+        Write-Host '  · 봇이 이미 꺼져 있습니다' -ForegroundColor DarkGray
+    } else {
+        foreach ($p in $running) {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+            Write-Host "  · 봇을 껐습니다 (PID $($p.ProcessId))" -ForegroundColor Green
+        }
+    }
+
+    $ollama = Get-OllamaProcess
+    if ($ollama) {
+        if (-not $Interactive) {
+            Write-Host '  · Ollama는 켜둡니다 (끄려면 [봇 관리] 메뉴에서 끄기를 고르세요)' -ForegroundColor DarkGray
+            return
+        }
+        Write-Host ''
+        Write-Host '  Ollama(AI)도 끌까요? 다른 데서 쓰고 있다면 켜두세요.'
+        $answer = Read-Host '  끄려면 Y, 그냥 두려면 Enter'
+        if ($answer -match '^[Yy]') {
+            $ollama | Stop-Process -Force -ErrorAction SilentlyContinue
+            Write-Host '  · Ollama도 껐습니다' -ForegroundColor Green
+        } else {
+            Write-Host '  · Ollama는 켜둡니다' -ForegroundColor DarkGray
+        }
+    }
+}
+
+function Show-Status {
+    Write-Title '상태 확인'
+
+    $bot = Get-BotProcess
+    if ($bot) {
+        foreach ($p in $bot) {
+            # CreationDate 는 CIM 이 바로 주므로 Get-Process 보다 안정적이다
+            $detail = "PID $($p.ProcessId)"
+            if ($p.CreationDate) {
+                # 한글이 변수명에 붙어 읽히지 않게 $() 로 감싼다 ("$minutes분째" 는 $minutes분째 로 해석된다)
+                $minutes = [int]((Get-Date) - $p.CreationDate).TotalMinutes
+                $detail += if ($minutes -ge 60) {
+                    ", $([int]($minutes / 60))시간 $($minutes % 60)분째"
+                } else {
+                    ", $($minutes)분째"
+                }
+            }
+            Write-Host "  봇      : 켜짐  ($detail)" -ForegroundColor Green
+        }
+    } else {
+        Write-Host '  봇      : 꺼짐' -ForegroundColor Red
+    }
+
+    if (Get-OllamaProcess) {
+        if (Test-OllamaApi) { Write-Host '  AI      : 켜짐  (대화 가능)' -ForegroundColor Green }
+        else { Write-Host '  AI      : 켜지는 중...' -ForegroundColor Yellow }
+    } else {
+        Write-Host '  AI      : 꺼짐  (AI 대화만 안 됩니다)' -ForegroundColor Yellow
+    }
+
+    if (Test-Path $BotLog) {
+        # node 가 UTF-8 로 쓰므로 인코딩을 명시하지 않으면 한글이 깨져 검색이 안 된다
+        $line = Get-Content $BotLog -Encoding UTF8 -ErrorAction SilentlyContinue |
+            Select-String '명령어 \d+개' | Select-Object -Last 1
+        if ($line) { Write-Host "  명령어  : $($line.Line.Trim())" -ForegroundColor DarkGray }
+    }
+
+    $errors = Get-Content $BotErrLog -Encoding UTF8 -Tail 5 -ErrorAction SilentlyContinue
+    if ($errors) {
+        Write-Host ''
+        Write-Host '  최근 오류:' -ForegroundColor Yellow
+        $errors | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkYellow }
+    }
+}
+
+# 파일을 바이트 위치로 따라 읽는다.
+# Get-Content -Wait 를 쓰지 않는 이유:
+#   1) 한 번에 한 파일만 볼 수 있는데, 봇의 오류는 bot-error.log 로 따로 나간다
+#   2) 봇을 다시 켜면 파일이 새로 만들어지는데 그때 따라가지 못할 수 있다
+$script:TailPos  = @{}
+$script:TailRest = @{}
+
+function Read-NewLines {
+    param([string]$Path, [string]$Key)
+
+    if (-not (Test-Path $Path)) { return @() }
+    if (-not $script:TailPos.ContainsKey($Key))  { $script:TailPos[$Key]  = 0 }
+    if (-not $script:TailRest.ContainsKey($Key)) { $script:TailRest[$Key] = '' }
+
+    # 봇이 쓰는 중인 파일이므로 ReadWrite 로 열어야 봇을 막지 않는다
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open,
+              [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    } catch { return @() }
+
+    try {
+        # 파일이 줄었다 = 봇을 다시 켜서 새로 만들어졌다. 처음부터 다시 붙는다.
+        if ($fs.Length -lt $script:TailPos[$Key]) {
+            $script:TailPos[$Key]  = 0
+            $script:TailRest[$Key] = ''
+        }
+        if ($fs.Length -eq $script:TailPos[$Key]) { return @() }
+
+        $null = $fs.Seek($script:TailPos[$Key], [System.IO.SeekOrigin]::Begin)
+        $buf  = New-Object byte[] ($fs.Length - $script:TailPos[$Key])
+        $read = $fs.Read($buf, 0, $buf.Length)
+        $script:TailPos[$Key] += $read
+
+        $text  = $script:TailRest[$Key] + [System.Text.Encoding]::UTF8.GetString($buf, 0, $read)
+        $parts = $text -split "`n"
+        # 마지막 조각은 아직 줄이 안 끝났을 수 있으니 다음번에 이어 붙인다
+        $script:TailRest[$Key] = $parts[-1]
+        if ($parts.Count -le 1) { return @() }
+        return $parts[0..($parts.Count - 2)] | ForEach-Object { $_.TrimEnd("`r") }
+    } finally { $fs.Dispose() }
+}
+
+function Show-Log {
+    Write-Title '실시간 로그'
+    if (-not (Test-Path $BotLog)) {
+        Write-Host '  로그가 아직 없습니다. 봇을 먼저 켜세요.' -ForegroundColor Yellow
+        return
+    }
+
+    Write-Host '  ── 최근 기록 ──' -ForegroundColor DarkGray
+    Get-Content $BotLog -Encoding UTF8 -Tail 25 -ErrorAction SilentlyContinue |
+        ForEach-Object { Write-Host "  $_" }
+
+    $recentErr = Get-Content $BotErrLog -Encoding UTF8 -Tail 10 -ErrorAction SilentlyContinue
+    if ($recentErr) {
+        Write-Host '  ── 최근 오류 ──' -ForegroundColor DarkGray
+        $recentErr | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+    }
+
+    # 여기까지는 이미 보여줬으니, 이후에 새로 붙는 것만 따라간다
+    $script:TailPos  = @{}
+    $script:TailRest = @{}
+    $null = Read-NewLines $BotLog    'out'
+    $null = Read-NewLines $BotErrLog 'err'
+
+    Write-Host ''
+    Write-Host '  ── 여기서부터 실시간 (멈추려면 Ctrl+C) ──' -ForegroundColor DarkCyan
+    Write-Host '     오류는 빨간색으로 같이 나옵니다' -ForegroundColor DarkGray
+
+    while ($true) {
+        foreach ($line in (Read-NewLines $BotLog 'out'))    { Write-Host "  $line" }
+        foreach ($line in (Read-NewLines $BotErrLog 'err')) { Write-Host "  $line" -ForegroundColor Red }
+        Start-Sleep -Milliseconds 300
+    }
+}
+
+function Set-AiMode {
+    Write-Title 'AI 모드 전환'
+
+    $current = 'auto'
+    try {
+        $cfg = Get-Content (Join-Path $BotDir 'ai-providers.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($cfg.mode) { $current = $cfg.mode }
+    } catch { }
+
+    $label = @{ auto = '자동 (로컬 먼저, 실패하면 클라우드)'; local = '로컬만 (Ollama)'; cloud = '클라우드만' }
+    Write-Host "  지금 모드: $($label[$current])" -ForegroundColor Cyan
+    Write-Host ''
+    Write-Host '  1. 자동   — 로컬 먼저, 안 되면 클라우드로 넘어감'
+    Write-Host '  2. 로컬만 — 이 PC 안에서만. 인터넷에 안 나감'
+    Write-Host '  3. 클라우드만 — 빠르지만 API 키가 필요함'
+    Write-Host '  0. 그냥 두기'
+    Write-Host ''
+
+    $pick = Read-Host '  번호 입력'
+    $mode = switch ($pick) { '1' { 'auto' } '2' { 'local' } '3' { 'cloud' } default { $null } }
+    if (-not $mode) { Write-Host '  · 바꾸지 않았습니다' -ForegroundColor DarkGray; return }
+
+    $env:Path = "$(Split-Path $NodeExe);$env:Path"
+    Push-Location $BotDir
+    & $NodeExe -e "require('./src/features/ai-pool').setMode('$mode')"
+    Pop-Location
+
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "  · $($label[$mode]) 로 바꿨습니다" -ForegroundColor Green
+        Write-Host '    봇을 껐다 켤 필요 없이 바로 반영됩니다.' -ForegroundColor DarkGray
+    } else {
+        Write-Host '  ! 바꾸지 못했습니다' -ForegroundColor Red
+    }
+}
+
+function Start-Watchdog {
+    Write-Title '지킴이 모드'
+    Write-Host '  봇이 꺼지면 자동으로 다시 켭니다.'
+    Write-Host '  멈추려면 Ctrl+C 를 누르거나 이 창을 닫으세요.' -ForegroundColor DarkGray
+    Write-Host '  (이 창을 닫으면 지킴이만 멈추고, 봇은 계속 켜져 있습니다)' -ForegroundColor DarkGray
+    Write-Host ''
+
+    $restarts = 0
+    while ($true) {
+        if (-not (Get-BotProcess)) {
+            $restarts++
+            Write-Host "  [$(Get-Date -Format 'MM-dd HH:mm:ss')] 봇이 꺼져 있어 다시 켭니다 (누적 $restarts회)" -ForegroundColor Yellow
+            Start-Bot
+        }
+        Start-Sleep -Seconds 15
+    }
+}
+function Set-AutoStart {
+    Write-Title '자동 시작 설정'
+
+    $taskName = 'DiscordBot-AutoStart'
+    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+
+    if ($task) {
+        Write-Host "  지금: 켜짐  (상태 $($task.State))" -ForegroundColor Green
+        Write-Host '    · 로그온하면 30초 뒤 봇이 자동으로 켜집니다'
+        Write-Host '    · 5분마다 확인해서 꺼져 있으면 다시 켭니다'
+        $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($info.LastRunTime) { Write-Host "    · 마지막 실행: $($info.LastRunTime)" -ForegroundColor DarkGray }
+    } else {
+        Write-Host '  지금: 꺼짐  (재부팅하면 봇이 자동으로 켜지지 않습니다)' -ForegroundColor Yellow
+    }
+
+    Write-Host ''
+    Write-Host '  1. 자동 시작 켜기'
+    Write-Host '  2. 자동 시작 끄기 (작업 삭제)'
+    Write-Host '  0. 그냥 두기'
+    Write-Host ''
+    $pick = Read-Host '  번호 입력'
+
+    if ($pick -eq '2') {
+        if (-not $task) { Write-Host '  · 등록된 작업이 없습니다' -ForegroundColor DarkGray; return }
+        try {
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
+            Write-Host '  · 자동 시작을 껐습니다. 봇 자체는 계속 켜져 있습니다.' -ForegroundColor Green
+        } catch { Write-Host "  ! 삭제 실패: $($_.Exception.Message)" -ForegroundColor Red }
+        return
+    }
+
+    if ($pick -ne '1') { Write-Host '  · 바꾸지 않았습니다' -ForegroundColor DarkGray; return }
+
+    try {
+        # powershell.exe 를 바로 부르면 -WindowStyle Hidden 을 줘도 검은 창이 잠깐 번쩍인다.
+        # 콘솔이 만들어진 다음에 그 설정이 적용되기 때문이다. 몇 분마다 도는 작업이라
+        # 그 번쩍임이 계속 눈에 띈다. wscript 는 창을 아예 만들지 않으므로 그쪽으로 돌린다.
+        $quiet = Join-Path $ScriptDir 'bot-quiet.vbs'
+        $action = if (Test-Path $quiet) {
+            New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "//nologo `"$quiet`""
+        } else {
+            New-ScheduledTaskAction -Execute 'powershell.exe' `
+                -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`" -Action start"
+        }
+        $tLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+        $tLogon.Delay = 'PT30S'
+        $tWatch = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `
+            -RepetitionInterval (New-TimeSpan -Minutes 5)
+        $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" `
+            -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+        # 작업 스케줄러 목록에서도 숨긴다 (창 번쩍임과는 별개)
+        $settings.Hidden = $true
+
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($tLogon, $tWatch) `
+            -Principal $principal -Settings $settings `
+            -Description '디스코드 봇을 로그온 시 자동으로 켜고, 5분마다 꺼져 있으면 다시 켠다.' `
+            -Force -ErrorAction Stop | Out-Null
+        Write-Host '  · 자동 시작을 켰습니다' -ForegroundColor Green
+    } catch {
+        Write-Host "  ! 등록 실패: $($_.Exception.Message)" -ForegroundColor Red
+    }
+}
+# 봇 관리자 목록. 봇 전체에 걸린 설정(표시 문구, AI 모드)을 건드릴 수 있는 사람들이다.
+# 디스코드 안에서 서로 임명하게 두면 한 서버 관리자가 다른 서버까지 흔들 수 있어
+# 이 PC 에서만 정하게 한다.
+function Get-AdminFile { Join-Path $BotDir 'bot-admins.json' }
+
+function Read-Admins {
+    $file = Get-AdminFile
+    if (-not (Test-Path $file)) { return @() }
+    try {
+        $data = Get-Content $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $data.admins) { return @() }
+        return @($data.admins)
+    } catch {
+        Write-Host '  ! bot-admins.json 을 읽지 못했습니다. 형식을 확인하세요.' -ForegroundColor Red
+        return @()
+    }
+}
+
+function Write-Admins {
+    param($Admins)
+    $payload = [ordered]@{ admins = @($Admins) }
+    # -Depth 를 안 주면 배열 안의 개체가 문자열로 뭉개진다
+    $json = $payload | ConvertTo-Json -Depth 5
+    # Set-Content -Encoding UTF8 은 맨 앞에 BOM 을 붙이는데, 봇 쪽 JSON 읽기가 이걸 싫어한다.
+    # BOM 없이 저장한다. (봇도 혹시 모를 BOM 은 걷어내지만, 애초에 안 붙이는 게 낫다)
+    [System.IO.File]::WriteAllText((Get-AdminFile), $json, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Set-BotAdmins {
+    while ($true) {
+        Write-Title '봇 관리자'
+        Write-Host '  봇 전체 설정(표시 문구, AI 모드)을 바꿀 수 있는 사람입니다.'
+        Write-Host '  서버 관리자와는 다릅니다. 여기 없는 사람은 못 바꿉니다.' -ForegroundColor DarkGray
+        Write-Host ''
+
+        $admins = Read-Admins
+        if ($admins.Count -eq 0) {
+            Write-Host '  등록된 관리자가 없습니다.' -ForegroundColor Yellow
+            Write-Host '  (봇을 만든 계정은 목록에 없어도 언제나 바꿀 수 있습니다)' -ForegroundColor DarkGray
+        } else {
+            $i = 1
+            foreach ($a in $admins) {
+                $note = if ($a.note) { " — $($a.note)" } else { '' }
+                Write-Host "  $i. $($a.id)$note"
+                $i++
+            }
+        }
+
+        Write-Host ''
+        Write-Host '  1. 추가   2. 삭제   0. 돌아가기'
+        $pick = Read-Host '  번호 입력'
+
+        if ($pick -eq '1') {
+            Write-Host ''
+            Write-Host '  디스코드에서 사용자 ID 를 복사해 오세요.' -ForegroundColor DarkGray
+            Write-Host '  (설정 -> 고급 -> 개발자 모드를 켠 뒤, 사람 우클릭 -> 사용자 ID 복사)' -ForegroundColor DarkGray
+            $id = (Read-Host '  사용자 ID').Trim()
+            if ($id -notmatch '^\d{15,25}$') {
+                Write-Host '  ! 숫자로만 된 ID 여야 합니다.' -ForegroundColor Red
+            } elseif ($admins | Where-Object { "$($_.id)" -eq $id }) {
+                Write-Host '  ! 이미 등록되어 있습니다.' -ForegroundColor Yellow
+            } else {
+                $note = (Read-Host '  메모 (누구인지, 안 적어도 됨)').Trim()
+                Write-Admins (@($admins) + [pscustomobject]@{ id = $id; note = $note })
+                Write-Host '  · 추가했습니다. 봇을 다시 켤 필요는 없습니다.' -ForegroundColor Green
+            }
+            Read-Host '  Enter'
+        } elseif ($pick -eq '2') {
+            if ($admins.Count -eq 0) { continue }
+            $n = Read-Host '  지울 번호'
+            $idx = 0
+            if ([int]::TryParse($n, [ref]$idx) -and $idx -ge 1 -and $idx -le $admins.Count) {
+                $gone = $admins[$idx - 1]
+                Write-Admins @($admins | Where-Object { $_ -ne $gone })
+                Write-Host "  · $($gone.id) 를 지웠습니다." -ForegroundColor Green
+            } else {
+                Write-Host '  ! 그런 번호가 없습니다.' -ForegroundColor Red
+            }
+            Read-Host '  Enter'
+        } else {
+            return
+        }
+    }
+}
+
+# AI 키. 값은 절대 화면에 찍지 않는다 — 들어 있는지만 센다.
+function Show-AiKeys {
+    Write-Title 'AI 토큰'
+    $file = Join-Path $BotDir 'ai-providers.json'
+    Write-Host "  설정 파일: $file"
+    Write-Host ''
+
+    if (-not (Test-Path $file)) {
+        Write-Host '  ! 파일이 없습니다. 봇을 한 번 켜면 만들어집니다.' -ForegroundColor Yellow
+        Read-Host '  Enter'
+        return
+    }
+
+    try {
+        $cfg = Get-Content $file -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Host '  ! 파일 형식이 깨졌습니다. 메모장으로 열어 확인하세요.' -ForegroundColor Red
+        Read-Host '  Enter'
+        return
+    }
+
+    $mode = if ($cfg.mode) { $cfg.mode } else { 'auto' }
+    Write-Host "  모드: $mode"
+    Write-Host ''
+    foreach ($p in $cfg.providers) {
+        $keys = @($p.keys | Where-Object { $_ -and "$_".Trim() -ne '' })
+        $state = if (-not $p.enabled) { '꺼짐' }
+                 elseif ($p.type -eq 'ollama') { '켜짐 (키 필요 없음)' }
+                 elseif ($keys.Count -gt 0) { "켜짐 · 키 $($keys.Count)개" }
+                 else { '켜짐인데 키가 없음' }
+        $color = if ($state -like '*없음*') { 'Yellow' } elseif ($p.enabled) { 'Green' } else { 'DarkGray' }
+        Write-Host ("  {0,-16} {1}" -f $p.name, $state) -ForegroundColor $color
+    }
+
+    Write-Host ''
+    Write-Host '  키 값은 여기에 찍지 않습니다. 넣거나 바꾸려면 파일을 직접 여세요.' -ForegroundColor DarkGray
+    Write-Host '  1. 메모장으로 열기   0. 돌아가기'
+    if ((Read-Host '  번호 입력') -eq '1') { Start-Process notepad.exe $file }
+}
+
+# 제어판(브라우저 GUI). 봇이 켜질 때 주소를 파일로 남겨두므로 그걸 열어준다.
+# 주소에는 켤 때마다 새로 만들어지는 열쇠말이 붙어 있어, 봇을 다시 켜면 주소도 바뀐다.
+function Open-Panel {
+    Write-Title '제어판 열기'
+
+    if (-not (Get-BotProcess)) {
+        Write-Host '  ! 봇이 꺼져 있습니다. 먼저 1번으로 켜주세요.' -ForegroundColor Yellow
+        Write-Host '    제어판은 봇 안에서 도는 것이라, 봇이 꺼지면 같이 꺼집니다.' -ForegroundColor DarkGray
+        return
+    }
+
+    $file = Join-Path $LogDir 'panel-url.txt'
+
+    # 봇이 막 켜졌으면 주소를 아직 안 적었을 수 있다.
+    # 그리고 열쇠말은 봇을 켤 때마다 바뀌므로, 파일에 적힌 주소가 낡았을 수도 있다.
+    # 그냥 열면 "열쇠말이 맞지 않습니다" 만 뜨므로, 실제로 열리는지 보고 나서 연다.
+    $url = $null
+    for ($i = 0; $i -lt 15; $i++) {
+        if (Test-Path $file) {
+            $candidate = (Get-Content $file -Raw).Trim()
+            try {
+                $null = Invoke-WebRequest $candidate -UseBasicParsing -TimeoutSec 3
+                $url = $candidate
+                break
+            } catch {
+                # 아직 안 떴거나 주소가 낡았다. 조금 더 기다린다.
+            }
+        }
+        if ($i -eq 0) { Write-Host '  · 제어판을 기다리는 중' -NoNewline }
+        Write-Host '.' -NoNewline
+        Start-Sleep -Seconds 1
+    }
+    Write-Host ''
+
+    if (-not $url) {
+        Write-Host '  ! 제어판이 열리지 않았습니다.' -ForegroundColor Red
+        Write-Host '    4번(로그 보기)에서 "제어판" 줄을 찾아보세요.' -ForegroundColor DarkGray
+        Write-Host '    포트 5123 을 다른 프로그램이 쓰고 있으면 안 열립니다.' -ForegroundColor DarkGray
+        return
+    }
+
+    Write-Host "  $url" -ForegroundColor DarkGray
+    Write-Host ''
+    Write-Host '  이 PC 에서만 열립니다. 다른 기기에서는 닿지 않습니다.' -ForegroundColor DarkGray
+    Write-Host '  주소에 붙은 열쇠말은 봇을 다시 켤 때마다 바뀝니다.' -ForegroundColor DarkGray
+    Start-Process $url
+    Write-Host '  · 브라우저를 열었습니다' -ForegroundColor Green
+}
+
+# 저장해둔 표시를 돌아가는 봇에 밀어넣는다.
+# 봇 안에 떠 있는 제어판에 알려주는 방식이라 재시작이 필요 없다.
+# 제어판이 안 떠 있거나 주소가 낡았으면 그냥 false 를 돌려준다 (재시작하면 적용된다).
+function Push-Presence {
+    $file = Join-Path $LogDir 'panel-url.txt'
+    if (-not (Test-Path $file)) { return $false }
+
+    $url = (Get-Content $file -Raw).Trim()
+    if (-not ($url -match '\?(k=.+)$')) { return $false }
+    $key = $Matches[1]
+
+    try {
+        # 값은 이미 저장돼 있으므로, 지금 저장된 것을 그대로 다시 적용시키기만 하면 된다
+        Push-Location $BotDir
+        $json = & $NodeExe -e "const p=require('./src/features/presence');const c=p.get();console.log(JSON.stringify({text:c.text,type:c.type,status:c.status,url:c.url||''}))" 2>$null
+        Pop-Location
+        if (-not $json) { return $false }
+
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+        $null = Invoke-WebRequest "http://127.0.0.1:5123/api/presence`?$key" -Method POST `
+            -Body $bytes -ContentType 'application/json; charset=utf-8' `
+            -UseBasicParsing -TimeoutSec 5
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# 봇 목록에 뜨는 "게임 중 ..." 표시를 터미널에서 바꾼다.
+# 봇이 꺼져 있어도 바꿔둘 수 있다 (다음에 켜질 때 그대로 뜬다).
+function Set-Presence {
+    $node = $NodeExe
+    $types = [ordered]@{
+        '1' = @('playing',   '게임 중')
+        '2' = @('streaming', '방송 중')
+        '3' = @('listening', '듣는 중')
+        '4' = @('watching',  '시청 중')
+        '5' = @('competing', '경쟁 중')
+    }
+    $statuses = [ordered]@{
+        '1' = @('online',    '온라인')
+        '2' = @('idle',      '자리 비움')
+        '3' = @('dnd',       '다른 용무 중')
+        '4' = @('invisible', '오프라인으로 보이기')
+    }
+
+    while ($true) {
+        Write-Title '봇 표시 바꾸기'
+
+        # 지금 값을 봇 코드에서 그대로 읽어온다 (두 곳에 따로 적어두지 않는다)
+        # require('./src/...') 가 풀리려면 봇 폴더에서 돌아야 한다
+        Push-Location $BotDir
+        $now = & $node -e "const p=require('./src/features/presence');const c=p.get();console.log(JSON.stringify({d:p.describe(c),t:c.type,s:c.status,x:c.text,u:c.url||''}))" 2>$null
+        Pop-Location
+        $cur = $null
+        try { $cur = $now | ConvertFrom-Json } catch { }
+
+        if ($cur) {
+            Write-Host "  지금: $($cur.d)"
+            if ($cur.u) { Write-Host "  방송 주소: $($cur.u)" -ForegroundColor DarkGray }
+        } else {
+            Write-Host '  ! 지금 설정을 읽지 못했습니다.' -ForegroundColor Red
+        }
+
+        Write-Host ''
+        Write-Host '  1. 문구 바꾸기'
+        Write-Host '  2. 종류 바꾸기 (게임 중 / 방송 중 / 듣는 중 ...)'
+        Write-Host '  3. 접속 상태 바꾸기'
+        Write-Host '  4. 방송 주소 (안 넣어도 됩니다)'
+        Write-Host '  5. 표시 지우기'
+        Write-Host '  0. 돌아가기'
+        $pick = Read-Host '  번호 입력'
+
+        $patch = $null
+        switch ($pick) {
+            '1' {
+                $text = Read-Host '  띄울 문구'
+                $patch = @{ text = $text }
+            }
+            '2' {
+                Write-Host ''
+                foreach ($k in $types.Keys) { Write-Host "  $k. $($types[$k][1])" }
+                $t = Read-Host '  번호'
+                if ($types.Contains($t)) { $patch = @{ type = $types[$t][0] } }
+                else { Write-Host '  ! 그런 번호가 없습니다.' -ForegroundColor Red }
+            }
+            '3' {
+                Write-Host ''
+                foreach ($k in $statuses.Keys) { Write-Host "  $k. $($statuses[$k][1])" }
+                $s = Read-Host '  번호'
+                if ($statuses.Contains($s)) { $patch = @{ status = $statuses[$s][0] } }
+                else { Write-Host '  ! 그런 번호가 없습니다.' -ForegroundColor Red }
+            }
+            '4' {
+                Write-Host '  트위치·유튜브 주소만 눌러서 갈 수 있게 됩니다. 비우면 지웁니다.' -ForegroundColor DarkGray
+                $u = Read-Host '  방송 주소'
+                $patch = @{ url = $u }
+            }
+            '5' { $patch = @{ text = '' } }
+            default { return }
+        }
+
+        if ($patch) {
+            # 값은 파일로 넘긴다. 명령줄에 그대로 붙이면 따옴표나 특수문자에서 깨진다.
+            $tmp = [System.IO.Path]::GetTempFileName()
+            [System.IO.File]::WriteAllText($tmp, ($patch | ConvertTo-Json -Compress),
+                (New-Object System.Text.UTF8Encoding($false)))
+
+            Push-Location $BotDir
+            $out = & $node -e "const fs=require('fs');const p=require('./src/features/presence');const patch=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));p.save(patch);console.log(p.describe());" $tmp 2>&1
+            Pop-Location
+            Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+
+            Write-Host ''
+            Write-Host "  · 바꿨습니다 — $out" -ForegroundColor Green
+
+            # 저장만 하면 돌아가는 봇은 옛 표시를 그대로 달고 있다.
+            # 봇이 켜져 있으면 제어판에 알려서 바로 반영시킨다 (재시작할 필요 없이).
+            if (Get-BotProcess) {
+                if (Push-Presence) {
+                    Write-Host '  · 봇에 바로 반영했습니다.' -ForegroundColor Green
+                } else {
+                    Write-Host '  · 봇에 바로 반영하지 못했습니다. 재시작하면 적용됩니다.' -ForegroundColor Yellow
+                }
+            } else {
+                Write-Host '  · 봇이 꺼져 있습니다. 다음에 켜질 때 이 표시로 뜹니다.' -ForegroundColor DarkGray
+            }
+            Read-Host '  Enter'
+        }
+    }
+}
+
+function Show-Menu {
+    while ($true) {
+        Clear-Host
+        Write-Title '디스코드 봇 관리'
+        Show-Status
+        Write-Host ''
+        Write-Host '  1. 봇 켜기'
+        Write-Host '  2. 봇 끄기'
+        Write-Host '  3. 재시작'
+        Write-Host '  4. 로그 보기 (실시간)'
+        Write-Host '  5. 점검하기'
+        Write-Host '  6. 명령어 다시 등록 (명령어를 고쳤을 때)'
+        Write-Host '  7. 도구 갱신 (yt-dlp 최신화)'
+        Write-Host '  8. AI 모드 전환 (로컬 / 클라우드)'
+        Write-Host '  9. 지킴이 모드 (꺼지면 자동으로 다시 켜기)'
+        Write-Host '  A. 자동 시작 설정 (재부팅해도 켜지게)'
+        Write-Host '  B. 봇 관리자 (봇 전체 설정을 바꿀 사람)'
+        Write-Host '  C. AI 토큰 확인'
+        Write-Host '  P. 제어판 열기 (브라우저 GUI)'
+        Write-Host '  T. 봇 표시 바꾸기 (게임 중 / 방송 중 ...)'
+        Write-Host '  0. 닫기'
+        Write-Host ''
+        $choice = Read-Host '  번호 입력'
+
+        switch ($choice) {
+            '1' { Start-Bot; Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            '2' { Stop-Bot -Interactive;  Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            '3' { Stop-Bot; Start-Sleep -Seconds 2; Start-Bot; Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            '4' { Show-Log }
+            '5' {
+                $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
+                Push-Location $BotDir; & $NodeExe 'check.js'; Pop-Location
+                Read-Host "`n  Enter를 누르면 돌아갑니다"
+            }
+            '6' {
+                $env:Path = "$(Split-Path $NodeExe);$env:Path"
+                Push-Location $BotDir; & $NodeExe 'deploy-commands.js'; Pop-Location
+                Read-Host "`n  Enter를 누르면 돌아갑니다"
+            }
+            '7' {
+                $env:Path = "$(Split-Path $NodeExe);$FfmpegBin;$env:Path"
+                Push-Location $BotDir; & $NodeExe 'update-tools.js'; Pop-Location
+                Read-Host "`n  Enter를 누르면 돌아갑니다"
+            }
+            '8' { Set-AiMode; Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            '9' { Start-Watchdog }
+            { $_ -eq 'A' -or $_ -eq 'a' } { Set-AutoStart; Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            { $_ -eq 'B' -or $_ -eq 'b' } { Set-BotAdmins }
+            { $_ -eq 'C' -or $_ -eq 'c' } { Show-AiKeys }
+            { $_ -eq 'P' -or $_ -eq 'p' } { Open-Panel; Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            { $_ -eq 'T' -or $_ -eq 't' } { Set-Presence }
+            '0' { return }
+            default { }
+        }
+    }
+}
+
+switch ($Action.ToLower()) {
+    'start'   { Start-Bot }
+    'stop'    { Stop-Bot }
+    'restart' { Stop-Bot; Start-Sleep -Seconds 2; Start-Bot }
+    'status'  { Show-Status }
+    'log'     { Show-Log }
+    default   { Show-Menu }
+}
