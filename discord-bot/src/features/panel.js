@@ -47,6 +47,7 @@ async function route(client, req, here) {
 
   if (req.method === 'GET' && p === '/api/state') return api.state(client);
   if (req.method === 'GET' && p === '/api/log') return { lines: api.readLog(300) };
+  if (req.method === 'GET' && p === '/api/commands') return api.commandAccess();
 
   if (req.method === 'GET' && p.startsWith('/api/download/')) {
     return api.downloadState(p.slice('/api/download/'.length));
@@ -82,6 +83,8 @@ async function route(client, req, here) {
         return api.setLinkChannel(client, body);
       case '/api/app-job':
         return api.submitToApp(body);
+      case '/api/commands':
+        return api.setCommandAccess(client, body);
       default:
         return null;
     }
