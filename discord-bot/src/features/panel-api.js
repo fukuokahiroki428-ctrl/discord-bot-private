@@ -17,6 +17,7 @@ const pool = require('./ai-pool');
 const serverlog = require('./serverlog');
 const stats = require('./stats');
 const tools = require('../tools');
+const access = require('../command-access');
 const { getConfig } = require('../db');
 const { nameOf } = require('../names');
 
@@ -391,7 +392,46 @@ function guildStats(client, guildId, days = 14) {
   };
 }
 
+/** 명령어 공개 범위 목록 (명령어 탭) */
+function commandAccess() {
+  return { commands: access.list(), apply: access.status() };
+}
+
+/**
+ * 명령어 하나의 공개 범위를 바꾼다. body: { key, mode } 또는 { all: mode }
+ * 저장은 바로, 디스코드 등록은 몇 초 모았다가 한 번에 한다.
+ */
+function setCommandAccess(client, body) {
+  const known = new Map(access.list().map((c) => [c.key, c]));
+  const targets = body.all ? [...known.values()] : [known.get(body.key)].filter(Boolean);
+  if (!targets.length) throw new Error('그런 명령어가 없습니다.');
+
+  const mode = body.all ?? body.mode;
+  if (!access.MODES.includes(mode)) throw new Error('알 수 없는 설정입니다.');
+  let changed = 0;
+  for (const c of targets) {
+    // 밴·경고처럼 원래 권한이 필요한 명령어는 켜기/끄기만 한다. 운영자만(서버 관리 권한)으로
+    // 바꾸면 밴 권한만 있는 관리자가 막힌다. build() 도 원래 권한은 절대 풀지 않는다.
+    if (c.restricted && mode === 'admin') {
+      if (!body.all) throw new Error('원래 권한이 필요한 명령어라 켜기/끄기만 할 수 있습니다.');
+      continue;
+    }
+    if (c.mode === mode) continue;
+    access.set(c.key, mode);
+    changed += 1;
+  }
+  if (changed) access.scheduleApply(client);
+  const label = { on: '켰습니다', admin: '운영자만 보이게 했습니다', off: '껐습니다' }[mode];
+  return {
+    done: body.all
+      ? `${changed}개를 ${label}. 몇 초 뒤 디스코드에 반영됩니다.`
+      : `/${targets[0].name} 을(를) ${label}. 몇 초 뒤 디스코드에 반영됩니다.`,
+  };
+}
+
 module.exports = {
+  commandAccess,
+  setCommandAccess,
   state,
   guildStats,
   setPresence,

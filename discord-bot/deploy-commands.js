@@ -1,7 +1,5 @@
 require('dotenv').config();
 
-const fs = require('node:fs');
-const path = require('node:path');
 const { REST, Routes } = require('discord.js');
 
 const { DISCORD_TOKEN, CLIENT_ID, GUILD_ID } = process.env;
@@ -13,23 +11,8 @@ if (!DISCORD_TOKEN || !CLIENT_ID) {
 
 // 슬래시 명령(src/commands)과 우클릭 앱 명령(src/context)을 함께 등록한다.
 // 디스코드는 둘을 한 목록으로 받으므로 나눠 보내면 뒤에 보낸 쪽만 남는다.
-const commands = [];
-let slashCount = 0;
-let contextCount = 0;
-
-for (const [dir, bump] of [
-  [path.join(__dirname, 'src', 'commands'), () => (slashCount += 1)],
-  [path.join(__dirname, 'src', 'context'), () => (contextCount += 1)],
-]) {
-  if (!fs.existsSync(dir)) continue;
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.js'))) {
-    const command = require(path.join(dir, file));
-    if ('data' in command && 'execute' in command) {
-      commands.push(command.data.toJSON());
-      bump();
-    }
-  }
-}
+// 제어판에서 정한 공개 범위(모두 / 운영자만 / 끄기)는 build() 가 반영한다.
+const { commands, slash: slashCount, context: contextCount } = require('./src/command-access').build();
 
 const rest = new REST().setToken(DISCORD_TOKEN);
 

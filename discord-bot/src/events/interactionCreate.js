@@ -1,5 +1,6 @@
 const { Events, MessageFlags } = require('discord.js');
 const diagnose = require('../features/diagnose');
+const access = require('../command-access');
 
 // 버튼·선택메뉴·모달은 customId 의 앞부분(":" 앞)으로 어느 명령어가 처리할지 정한다.
 // 명령어 파일이 buttonPrefix 와 handleButton / handleSelect / handleModal 을 내보내면
@@ -43,6 +44,11 @@ module.exports = {
         console.warn(`알 수 없는 명령어: ${interaction.commandName}`);
         return;
       }
+      // 제어판에서 끄거나 운영자만으로 바꾼 명령어 (목록에 남아 있거나 연동 설정으로 열린 경우)
+      const blocked = await access.check(interaction);
+      if (blocked) {
+        return interaction.reply({ content: blocked, flags: MessageFlags.Ephemeral }).catch(() => {});
+      }
       const started = Date.now();
       try {
         await command.execute(interaction);
@@ -60,6 +66,10 @@ module.exports = {
       if (!command) {
         console.warn(`알 수 없는 우클릭 명령: ${interaction.commandName}`);
         return;
+      }
+      const blocked = await access.check(interaction);
+      if (blocked) {
+        return interaction.reply({ content: blocked, flags: MessageFlags.Ephemeral }).catch(() => {});
       }
       try {
         await command.execute(interaction);

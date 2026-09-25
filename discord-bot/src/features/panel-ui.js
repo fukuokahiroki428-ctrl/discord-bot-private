@@ -64,6 +64,22 @@ const PAGE = String.raw`<!doctype html>
   .warn { background:#3a371e; color:#ecd97a; padding:9px 12px; border-radius:4px;
           margin-top:10px; font-size:13px; }
 
+  .seg { display:inline-flex; border:1px solid #3f4147; border-radius:4px; overflow:hidden; }
+  .seg button { background:#1a1b1e; color:#949ba4; border:0; padding:6px 10px; font-size:12px;
+                cursor:pointer; white-space:nowrap; }
+  .seg button + button { border-left:1px solid #3f4147; }
+  .seg button:hover:not(:disabled) { color:#fff; }
+  .seg button:disabled { opacity:.35; cursor:not-allowed; }
+  .seg button.m-on.sel { background:#1e3a2a; color:#7fe0a0; }
+  .seg button.m-admin.sel { background:#3a371e; color:#ecd97a; }
+  .seg button.m-off.sel { background:#3a1e20; color:#ff9a9d; }
+  #cList td { vertical-align:middle; }
+  #cList .nm { color:#f2f3f5; font-weight:600; }
+  #cList .ds { color:#949ba4; font-size:12px; margin-top:2px; }
+  #cList td.sw { text-align:right; width:1%; white-space:nowrap; }
+  @media (max-width:600px) { #cList td.sw { text-align:left; } #cList tr { display:block; padding:6px 0; }
+    #cList td { display:block; border:0; } }
+
   #log { background:#111214; border:1px solid #35373c; border-radius:6px; padding:10px;
          height:440px; overflow-y:auto; font-family:Consolas,"D2Coding",monospace; font-size:12px;
          line-height:1.55; white-space:pre-wrap; word-break:break-all; }
@@ -88,6 +104,7 @@ const PAGE = String.raw`<!doctype html>
   <button data-tab="get">받기</button>
   <button data-tab="stats">통계</button>
   <button data-tab="servers">서버</button>
+  <button data-tab="commands">명령어</button>
   <button data-tab="log">로그</button>
 </nav>
 
@@ -251,6 +268,32 @@ const PAGE = String.raw`<!doctype html>
     <div id="sDetail"></div>
   </section>
 
+  <section id="commands">
+    <h2>명령어 공개 범위</h2>
+    <div class="card">
+      <div class="dim" style="line-height:1.6">
+        <b class="ok">모두</b> 누구나 보고 씀 ·
+        <b style="color:#ecd97a">운영자만</b> 서버 관리 권한이 있는 사람만 ·
+        <b class="no">끄기</b> 목록에서 빠지고 실행도 안 됨<br>
+        바꾸면 몇 초 뒤 디스코드에 반영됩니다. 디스코드에서 <b>Ctrl+R</b> 로 새로고침하면 바로 보입니다.<br>
+        밴·경고처럼 원래 권한이 필요한 명령어는 <b>모두</b> 에게 열 수 없고, 그 권한이 있는 사람에게만 보입니다.
+      </div>
+      <div class="row" style="margin-top:12px">
+        <input id="cFind" placeholder="이름·설명으로 거르기" oninput="drawCommands()" style="flex:1;min-width:160px">
+        <select id="cShow" onchange="drawCommands()" style="width:auto">
+          <option value="">전체</option><option value="on">모두</option>
+          <option value="admin">운영자만</option><option value="off">꺼짐</option>
+        </select>
+      </div>
+      <div class="row">
+        <button class="act sub" onclick="setAllCommands('on')">전부 원래대로</button>
+      </div>
+      <div id="cMsg" class="msg"></div>
+      <div id="cApply" class="dim" style="margin-top:8px;font-size:12px"></div>
+    </div>
+    <div class="card"><table id="cList"></table></div>
+  </section>
+
   <section id="log">
     <h2>실시간 로그</h2>
     <div class="row" style="margin-bottom:8px">
@@ -297,6 +340,7 @@ document.querySelectorAll('nav button').forEach((b) => {
     b.classList.add('on');
     $(b.dataset.tab).classList.add('on');
     if (b.dataset.tab === 'log') loadLog();
+    if (b.dataset.tab === 'commands') loadCommands();
   };
 });
 
@@ -636,6 +680,63 @@ async function loadLog() {
       '<div class="' + (l.kind === 'err' ? 'err' : '') + '">' + esc(l.text) + '</div>').join('');
     if (bottom) box.scrollTop = box.scrollHeight;
   } catch (e) { $('log').textContent = e.message; }
+}
+
+let C = null;
+
+async function loadCommands() {
+  try { C = await api('commands'); drawCommands(); }
+  catch (e) { say('cMsg', e.message, false); }
+}
+
+function drawCommands() {
+  if (!C) return;
+  const q = $('cFind').value.trim().toLowerCase();
+  const show = $('cShow').value;
+  const rows = C.commands.filter((c) =>
+    (!show || c.mode === show) &&
+    (!q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q)));
+
+  const btn = (c, mode, label, disabled) =>
+    '<button class="m-' + mode + (c.mode === mode ? ' sel' : '') + '"' +
+    (disabled ? ' disabled title="원래 권한이 필요한 명령어라 이렇게 바꿀 수 없습니다"' : '') +
+    ' onclick="setCommand(\'' + esc(c.key).replace(/'/g, "\\'") + '\', \'' + mode + '\')">' + label + '</button>';
+
+  $('cList').innerHTML = rows.map((c) =>
+    '<tr><td><div class="nm">' + (c.kind === '명령어' ? '/' : '') + esc(c.name) +
+    (c.kind !== '명령어' ? ' <span class="dim" style="font-weight:400">(' + esc(c.kind) + ')</span>' : '') +
+    (c.restricted ? ' <span class="dim" style="font-weight:400">· 권한 필요</span>' : '') + '</div>' +
+    '<div class="ds">' + esc(c.description) + '</div></td>' +
+    '<td class="sw"><span class="seg">' +
+      btn(c, 'on', c.restricted ? '켜기' : '모두') +
+      btn(c, 'admin', '운영자만', c.restricted) +
+      btn(c, 'off', '끄기') +
+    '</span></td></tr>').join('') ||
+    '<tr><td class="dim">맞는 명령어가 없습니다</td></tr>';
+
+  const a = C.apply || {};
+  const last = a.last || {};
+  $('cApply').textContent = a.pending ? '디스코드에 반영하는 중...' :
+    last.at ? '마지막 반영: ' + new Date(last.at).toLocaleTimeString() + ' — ' + (last.ok ? last.message : '실패: ' + last.message) : '';
+}
+
+async function setCommand(key, mode) {
+  try {
+    const r = await api('commands', { key, mode });
+    say('cMsg', r.done, true);
+    await loadCommands();
+    setTimeout(loadCommands, 4000); // 반영이 끝났는지 다시 본다
+  } catch (e) { say('cMsg', e.message, false); }
+}
+
+async function setAllCommands(mode) {
+  if (!confirm('모든 명령어를 원래대로 돌릴까요?')) return;
+  try {
+    const r = await api('commands', { all: mode });
+    say('cMsg', r.done, true);
+    await loadCommands();
+    setTimeout(loadCommands, 4000);
+  } catch (e) { say('cMsg', e.message, false); }
 }
 
 setInterval(() => { refresh().catch(() => {}); }, 5000);
