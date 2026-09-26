@@ -42,6 +42,13 @@ module.exports = {
     });
     if (blocked) return;
 
+    // 1-2) 음악 채널 — 친 글은 노래 신청으로 받고 끝낸다 (music-ui.js)
+    const requested = await require('../features/music-ui').onMessage(message).catch((err) => {
+      console.error(`[음악 채널] ${err.message}`);
+      return false;
+    });
+    if (requested) return;
+
     // 2) 통계 세기 — 메모리에만 더하므로 거의 공짜다
     stats.countMessage(message);
 

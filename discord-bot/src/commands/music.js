@@ -47,9 +47,9 @@ module.exports = {
         .addIntegerOption((o) =>
           o
             .setName('크기')
-            .setDescription('0 ~ 100')
+            .setDescription('0 ~ 150 (100 = 원본 음질 그대로)')
             .setMinValue(0)
-            .setMaxValue(100)
+            .setMaxValue(150)
             .setRequired(true),
         ),
     )
@@ -190,21 +190,17 @@ module.exports = {
       }
 
       case '볼륨': {
-        if (music.qualityMode(interaction.guild.id) === 'pure') {
-          return interaction.reply({
-            content: [
-              '지금은 **최고 음질** 이라 볼륨을 조절할 수 없습니다.',
-              '소리를 손대지 않고 그대로 내보내고 있기 때문입니다.',
-              '',
-              '볼륨을 쓰려면 `/음악설정 음질 방식:보통` 으로 바꾸거나,',
-              '각자 디스코드에서 봇을 우클릭해 소리를 조절하세요.',
-            ].join('\n'),
-            flags: MessageFlags.Ephemeral,
-          });
+        let volume;
+        try {
+          volume = await music.changeVolume(interaction.guild.id, interaction.options.getInteger('크기'));
+        } catch (err) {
+          return interaction.reply({ content: err.message, flags: MessageFlags.Ephemeral });
         }
-        const volume = interaction.options.getInteger('크기');
-        queue.node.setVolume(volume);
-        return interaction.reply(`볼륨을 ${volume}% 로 맞췄습니다.`);
+        return interaction.reply(
+          volume === 100
+            ? '볼륨을 100% 로 맞췄습니다. 다음 곡부터 원본 음질 그대로 나갑니다.'
+            : `볼륨을 ${volume}% 로 맞췄습니다. (100% 가 아니면 소리를 한 번 변환해서 음질이 아주 조금 떨어집니다)`,
+        );
       }
 
       case '대기열': {

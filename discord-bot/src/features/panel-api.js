@@ -208,12 +208,9 @@ function controlMusic(client, body) {
       return { done: ['반복을 껐습니다.', '이 곡을 무한 반복합니다.', '대기열을 무한 반복합니다.', '자동 재생을 켰습니다.'][mode] };
     }
     case 'volume': {
-      if (music.qualityMode(guild.id) === 'pure') {
-        throw new Error('최고 음질에서는 볼륨을 조절할 수 없습니다. 음질을 보통으로 바꾸세요.');
-      }
-      const v = Math.max(0, Math.min(100, Number(body.value) || 0));
-      queue.node.setVolume(v);
-      return { done: `볼륨 ${v}%` };
+      return music.changeVolume(guild.id, Number(body.value) || 0).then((v) => ({
+        done: v === 100 ? '볼륨 100% — 다음 곡부터 원본 음질 그대로' : `볼륨 ${v}%`,
+      }));
     }
     default:
       throw new Error('모르는 동작입니다.');

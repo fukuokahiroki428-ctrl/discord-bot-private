@@ -1,171 +1,60 @@
-const { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
-const { QueryType } = require('discord-player');
-const music = require('../features/music');
-const { getPlayer } = music;
+const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const library = require('../features/library');
-const keeper = require('../features/voice-keeper');
-const tts = require('../features/tts');
-const ytdlp = require('../features/ytdlp');
-const { YtDlpExtractor, prefetch } = require('../features/ytdlp-extractor');
-
-function isUrl(query) {
-  try {
-    const { protocol } = new URL(query);
-    return protocol === 'http:' || protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
+const musicPlay = require('../features/music-play');
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('재생')
-    .setDescription('음악을 재생합니다. 유튜브 등 링크, music 폴더 음원, 사운드클라우드 검색.')
+    .setDescription('노래를 틉니다. 제목만 쳐도 유튜브에서 찾아 틉니다. 링크·재생목록도 됩니다.')
     .addStringOption((o) =>
       o
         .setName('노래')
-        .setDescription('유튜브 등 링크, 제목 (music 폴더 자동완성), 또는 사운드클라우드 검색어')
+        .setDescription('노래 제목, 유튜브 링크·재생목록, 또는 music 폴더 곡 (자동완성)')
         .setRequired(true)
         .setAutocomplete(true),
     ),
 
-  /** music 폴더의 파일을 자동완성으로 보여준다. */
+  /** music 폴더의 파일을 자동완성으로 보여준다. (유튜브는 치고 Enter — 자동완성은 3초 안에 답해야 해서) */
   async autocomplete(interaction) {
     const typed = interaction.options.getFocused();
-    const hits = library.search(typed, 25);
-    await interaction.respond(
-      hits.map((track) => ({
-        name: `${track.folder ? `${track.folder}/` : ''}${track.title}`.slice(0, 100),
-        value: track.id,
-      })),
-    );
+    const hits = library.search(typed, 24);
+    const choices = hits.map((track) => ({
+      name: `📁 ${track.folder ? `${track.folder}/` : ''}${track.title}`.slice(0, 100),
+      value: track.id,
+    }));
+    if (typed.trim() && !musicPlay.isUrl(typed)) {
+      choices.unshift({ name: `🔎 유튜브에서 찾기: ${typed}`.slice(0, 100), value: typed.slice(0, 100) });
+    }
+    await interaction.respond(choices.slice(0, 25));
   },
 
   async execute(interaction) {
-    // 내가 음성 채널에 없어도, 봇이 대기 상주 중이면 그 채널에서 튼다
-    const voiceChannel = interaction.member.voice?.channel ?? keeper.stayChannel(interaction.guild);
-    if (!voiceChannel) {
-      return interaction.reply({
-        content: '먼저 음성 채널에 들어가주세요.',
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    if (require('../features/voice-call').active(interaction.guild.id)) {
-      return interaction.reply({
-        content: '지금 봇이 제어판에서 음성 통화 중입니다. 통화가 끝난 뒤 틀어주세요.',
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    const me = interaction.guild.members.me;
-    const perms = voiceChannel.permissionsFor(me);
-    if (!perms.has(PermissionFlagsBits.Connect) || !perms.has(PermissionFlagsBits.Speak)) {
-      return interaction.reply({
-        content: `${voiceChannel} 에 들어가거나 말할 권한이 없습니다. 채널 권한을 확인해주세요.`,
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
     const query = interaction.options.getString('노래');
-
-    // 검색·받기·연결에 시간이 걸리므로 먼저 응답을 미뤄둔다 (3초 제한 회피)
-    await interaction.deferReply();
-
-    // 링크는 yt-dlp 로 파일 없이 바로 흘려보낸다 (유튜브·니코동·빌리빌리·밴드캠프 등 1700곳 넘게).
-    // 먼저 제목·길이를 확인한다 — 안 되는 링크면 여기서 이유를 알려줄 수 있다.
-    // 파일로 받고 싶으면 /받기 를 쓴다.
-    let streamed = false;
-    if (ytdlp.canTry(query)) {
-      try {
-        const meta = await ytdlp.info(query, {
-          onUpdate: () => {
-            interaction
-              .editReply('유튜브가 거부해서 yt-dlp 를 최신으로 갱신하는 중입니다. 30초쯤 걸립니다...')
-              .catch(() => {});
-          },
-        });
-        prefetch(query, meta);
-        streamed = true;
-      } catch (err) {
-        console.error(`[음악] 링크 확인 실패 (${query}) — ${err.message}`);
-
-        // 유튜브는 discord-player 에 추출기가 아예 없어서 넘겨봐야 언제나 0곡이다.
-        // 그런데도 넘기면 "검색 결과가 없습니다" 라는 엉뚱한 말이 나가서
-        // 진짜 원인(받기 실패)이 가려진다. 여기서 바로 알린다.
-        if (ytdlp.isYoutube(query)) {
-          return interaction.editReply(
-            [
-              `틀지 못했습니다: ${err.message}`,
-              '',
-              ...(err.forbidden
-                ? [
-                    err.afterUpdate
-                      ? '최신 yt-dlp 도 막혔으면 유튜브가 막 방식을 바꾼 것입니다. 보통 며칠 안에 yt-dlp 가 따라잡습니다.'
-                      : '최근에 이미 yt-dlp 를 갱신했습니다. 유튜브가 막 방식을 바꾼 것일 수 있으니 조금 뒤 다시 해보세요.',
-                    '그동안은 다른 영상이나 사운드클라우드로 해보세요.',
-                  ]
-                : ['세 번까지 다시 시도했는데도 안 됐습니다.', '잠시 뒤 다시 해보시거나, 다른 링크로 해보세요.']),
-            ].join('\n'),
-          );
-        }
-        // 그 밖의 주소는 discord-player 추출기가 아는 곳일 수 있으니 넘겨본다
-        console.warn('[음악] 추출기로 넘겨봅니다');
-      }
+    try {
+      musicPlay.voiceChannelFor(interaction.guild, interaction.member);
+    } catch (err) {
+      return interaction.reply({ content: err.message, flags: MessageFlags.Ephemeral });
     }
 
-    // 1순위: yt-dlp 로 흘려보내기 (위에서 확인된 링크)
-    // 2순위: music 폴더의 로컬 음원 (자동완성 id 또는 제목 일치)
-    // 3순위: URL 이면 그대로, 아니면 사운드클라우드 검색
-    const local = streamed || isUrl(query) ? null : library.resolve(query);
-    const target = local ? local.path : query;
-    const searchEngine = streamed
-      ? `ext:${YtDlpExtractor.identifier}`
-      : local
-        ? QueryType.FILE
-        : isUrl(query)
-          ? QueryType.AUTO
-          : QueryType.SOUNDCLOUD_SEARCH;
-
+    // 찾기·연결에 시간이 걸리므로 먼저 응답을 미뤄둔다 (3초 제한 회피)
+    await interaction.deferReply();
     try {
-      // 대기 상주가 켜져 있으면 곡이 끝나거나 사람이 없어도 나가지 않는다
-      const staying = Boolean(keeper.get(interaction.guild.id));
-
-      // 읽어주기가 연결을 쓰고 있으면 비켜달라고 한다. 연결은 음악이 이어서 쓴다.
-      tts.release(interaction.guild.id);
-
-      const { track, searchResult } = await getPlayer().play(voiceChannel, target, {
-        searchEngine,
-        nodeOptions: {
-          metadata: { channel: interaction.channel, requestedBy: interaction.user },
-          leaveOnEmpty: !staying,
-          leaveOnEmptyCooldown: 60_000,
-          leaveOnEnd: !staying,
-          leaveOnEndCooldown: 60_000,
-          ...music.audioOptions(interaction.guild.id),
-        },
-        requestedBy: interaction.user,
+      const r = await musicPlay.request({
+        guild: interaction.guild,
+        member: interaction.member,
+        textChannel: interaction.channel,
+        user: interaction.user,
+        query,
+        onStatus: (text) => interaction.editReply(text).catch(() => {}),
       });
-
-      if (searchResult?.playlist) {
-        return interaction.editReply(
-          `재생목록 **${searchResult.playlist.title}** 에서 ${searchResult.tracks.length}곡을 대기열에 넣었습니다.`,
-        );
-      }
-      return interaction.editReply(`대기열에 넣었습니다: **${track.title}**`);
+      return interaction.editReply(
+        r.playlist
+          ? `📜 재생목록 **${r.playlist.title}** 에서 ${r.added}곡을 대기열에 넣었습니다.`
+          : `✅ 대기열에 넣었습니다: **${r.track.title}** \`${r.track.duration}\``,
+      );
     } catch (err) {
-      // 이 실패는 사용자에게만 보이고 로그에는 안 남았었다. 그래서 원인을 찾을 수 없었다.
-      console.error(`[음악] 재생 실패 (${query}) — ${err.message}`);
-
-      const message = String(err.message || err);
-      if (/no results|not found/i.test(message)) {
-        return interaction.editReply(
-          isUrl(query)
-            ? `이 주소에서는 음원을 찾지 못했습니다: \`${query}\`\n봇이 다룰 줄 모르는 곳이거나, 그 페이지에 소리가 없습니다.`
-            : `검색 결과가 없습니다: \`${query}\``,
-        );
-      }
-      return interaction.editReply(`재생에 실패했습니다: ${message.slice(0, 300)}`);
+      if (!err.user) console.error(`[음악] /재생 실패 (${query})`, err);
+      return interaction.editReply(err.user ? err.message : `재생에 실패했습니다: ${String(err.message).slice(0, 300)}`);
     }
   },
 };

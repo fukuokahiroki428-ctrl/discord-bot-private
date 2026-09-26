@@ -1,5 +1,4 @@
 const { Player } = require('discord-player');
-const { EmbedBuilder } = require('discord.js');
 const { getConfig, setConfig } = require('../db');
 
 let player = null;
@@ -24,6 +23,9 @@ const AUDIO_OPTIONS = {
   disableReverb: true,
   disableResampler: true,
   disableFilterer: true,
+  // 이것까지 꺼야 discord-player 가 "손댈 것이 없다" 고 보고 원본 opus 를 그대로 보낸다.
+  // (하나라도 켜져 있으면 원본도 풀었다 다시 묶는다.) 되감기·넘기기는 ffmpeg 쪽으로 따로 된다.
+  disableSeeker: true,
 };
 
 /**
@@ -42,9 +44,51 @@ function setQualityMode(guildId, mode) {
   return mode;
 }
 
-/** 그 서버의 음질 설정을 반영한 재생 옵션. */
+function volumeOf(guildId) {
+  const v = Number(getConfig(guildId).music_volume);
+  return Number.isFinite(v) ? Math.max(0, Math.min(150, v)) : 100;
+}
+
+/**
+ * 그 서버의 음질·볼륨을 반영한 재생 옵션.
+ *
+ * 볼륨이 100 이면 소리를 손대지 않는다 → 유튜브 원본 opus 를 풀지 않고 그대로 보낸다 (손실 없음).
+ * 국내 음악봇들(Lavalink)도 이렇게 한다. 볼륨을 바꾼 서버만 소리를 풀어서 볼륨을 입힌다.
+ */
 function audioOptions(guildId) {
-  return { ...AUDIO_OPTIONS, disableVolume: qualityMode(guildId) === 'pure' };
+  const volume = volumeOf(guildId);
+  return {
+    ...AUDIO_OPTIONS,
+    volume,
+    disableVolume: qualityMode(guildId) === 'pure' || volume === 100,
+  };
+}
+
+/**
+ * 볼륨을 바꾼다. 저장해 두고, 지금 곡에도 바로 입힌다.
+ * 원본을 그대로 보내던 곡이면 볼륨을 입힐 수 없으므로 지금 자리부터 다시 튼다 (끊김 1초 정도).
+ */
+async function changeVolume(guildId, value) {
+  if (qualityMode(guildId) === 'pure') {
+    throw new Error('최고 음질(원본 그대로)이라 볼륨을 바꿀 수 없습니다. /음악설정 음질 방식:보통 으로 바꾸세요.');
+  }
+  const v = Math.max(0, Math.min(150, Math.round(value)));
+  setConfig(guildId, { music_volume: v });
+  const queue = getQueue(guildId);
+  if (!queue?.currentTrack) return v;
+  queue.filters._lastFiltersCache.volume = v;
+  queue.options.volume = v;
+  if (v === 100) {
+    // 다음 곡부터는 원본 그대로. 지금 곡은 볼륨만 100 으로
+    queue.options.disableVolume = true;
+    queue.node.setVolume(100);
+  } else if (queue.options.disableVolume) {
+    queue.options.disableVolume = false;
+    await queue.filters.triggerReplay(queue.node.estimatedPlaybackTime).catch(() => {});
+  } else {
+    queue.node.setVolume(v);
+  }
+  return v;
 }
 
 // 봇이 보내는 소리의 비트레이트. discord-player 가 허용하는 최대치다.
@@ -140,28 +184,24 @@ async function setup(client) {
     console.warn(`음악: Opus 인코더를 찾지 못했습니다 — ${err.message}`);
   }
 
-  player.events.on('playerStart', (queue, track) => {
+  // 재생 화면 (국내 음악봇 모양의 패널 — music-ui.js)
+  const ui = () => require('./music-ui');
+  player.events.on('playerStart', (queue) => {
     setEncoderBitrate(queue);
-
-    const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
-      .setTitle('재생 시작')
-      .setDescription(`**${track.title}**`)
-      .addFields(
-        { name: '길이', value: track.duration || '알 수 없음', inline: true },
-        { name: '요청', value: `${track.requestedBy ?? '알 수 없음'}`, inline: true },
-      );
-    if (track.thumbnail) embed.setThumbnail(track.thumbnail);
-    queue.metadata?.channel?.send({ embeds: [embed] }).catch(() => {});
+    ui().show(queue).catch((err) => console.warn(`[음악] 패널 올리기 실패: ${err.message}`));
   });
-
+  for (const ev of ['audioTrackAdd', 'audioTracksAdd', 'playerPause', 'playerResume', 'audioTrackRemove']) {
+    player.events.on(ev, (queue) => ui().refresh(queue.guild.id).catch(() => {}));
+  }
   player.events.on('emptyQueue', (queue) => {
-    queue.metadata?.channel?.send('대기열이 비어 음성 채널에서 나갑니다.').catch(() => {});
+    ui().idle(queue.guild, '✅ 대기열의 곡을 다 틀었습니다. 채팅에 곡을 더 신청해보세요.').catch(() => {});
   });
-
   player.events.on('emptyChannel', (queue) => {
-    queue.metadata?.channel?.send('음성 채널에 아무도 없어 나갑니다.').catch(() => {});
+    ui().idle(queue.guild, '👋 음성 채널에 아무도 없어 멈췄습니다.').catch(() => {});
   });
+  for (const ev of ['queueDelete', 'disconnect']) {
+    player.events.on(ev, (queue) => ui().idle(queue.guild).catch(() => {}));
+  }
 
   player.events.on('error', (queue, error) => {
     console.error('[음악] 오류:', error.message);
@@ -193,4 +233,6 @@ module.exports = {
   audioOptions,
   qualityMode,
   setQualityMode,
+  volumeOf,
+  changeVolume,
 };
