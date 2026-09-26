@@ -17,6 +17,7 @@ const api = require('./panel-api');
 const manual = require('./panel-manual');
 const wsLite = require('./ws-lite');
 const voiceCall = require('./voice-call');
+const dataAdmin = require('./data-admin');
 const { PAGE } = require('./panel-ui');
 const { DISCORD_PAGE } = require('./panel-discord');
 
@@ -64,6 +65,18 @@ async function route(client, req, here) {
     return api.guildStats(client, guildId, Number(days) || 14);
   }
 
+  // 데이터 탭 (data-admin.js)
+  if (req.method === 'GET' && p === '/api/data') return dataAdmin.overview(client);
+  if (req.method === 'GET' && p.startsWith('/api/data/table/')) {
+    // /api/data/table/<표>/<쪽>[/<찾을 말>]
+    const [table, page, search] = p.slice('/api/data/table/'.length).split('/').map((x) => decodeURIComponent(x ?? ''));
+    return dataAdmin.browse(table, Number(page) || 0, search || '');
+  }
+  if (req.method === 'GET' && p.startsWith('/api/data/csv/')) {
+    const table = decodeURIComponent(p.slice('/api/data/csv/'.length));
+    return { __file: { name: `${table}.csv`, type: 'text/csv; charset=utf-8', body: dataAdmin.csv(table) } };
+  }
+
   // 수동 조종 탭 · 디스코드 화면 (panel-manual.js)
   if (req.method === 'GET' && p === '/api/manual/guilds') return manual.guilds(client);
   if (req.method === 'GET' && p.startsWith('/api/manual/members/')) {
@@ -86,6 +99,8 @@ async function route(client, req, here) {
     // 수동 조종으로 보내는 파일은 base64 라 원래 크기보다 1/3 쯤 커진다 (화면에서 합쳐 25MB 까지 받는다)
     const body = await readBody(req, p === '/api/manual/act' ? 40 * 1024 * 1024 : 256 * 1024);
     switch (p) {
+      case '/api/data':
+        return dataAction(client, body);
       case '/api/manual/act':
         return manual.act(client, body);
       case '/api/manual/users':
@@ -115,6 +130,33 @@ async function route(client, req, here) {
     }
   }
   return null;
+}
+
+/** 데이터 탭의 버튼들 */
+function dataAction(client, body) {
+  switch (body.action) {
+    case 'backup': {
+      const b = dataAdmin.backupNow('제어판');
+      return { done: `백업했습니다: ${b.name}` };
+    }
+    case 'optimize': {
+      const r = dataAdmin.optimize();
+      const mb = (n) => (n / 1024 / 1024).toFixed(2);
+      return { done: `정리했습니다: ${mb(r.before)}MB → ${mb(r.after)}MB` };
+    }
+    case 'clean': {
+      const r = dataAdmin.cleanOrphans(client);
+      return { done: `나간 서버의 기록 ${r.removed}줄을 지웠습니다. (지우기 전 백업: ${r.backup})` };
+    }
+    case 'clearGuild': {
+      const r = dataAdmin.clearGuild(body.guildId);
+      return { done: `그 서버의 기록 ${r.removed}줄을 지웠습니다. 봇을 다시 켜면 완전히 반영됩니다. (지우기 전 백업: ${r.backup})` };
+    }
+    case 'open':
+      return dataAdmin.openFolder(body.which);
+    default:
+      throw new Error('모르는 동작입니다.');
+  }
 }
 
 function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
@@ -149,6 +191,15 @@ function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
     try {
       const result = await route(client, req, here);
       if (result === null) return send(404, 'application/json', JSON.stringify({ error: '없는 주소입니다.' }));
+      if (result?.__file) {
+        const f = result.__file;
+        res.writeHead(200, {
+          'content-type': f.type,
+          'cache-control': 'no-store',
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+        });
+        return res.end(f.body);
+      }
       return send(200, 'application/json', JSON.stringify(result));
     } catch (err) {
       // 제어판에서 난 오류가 봇을 멈추게 두지 않는다
@@ -192,7 +243,7 @@ function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
   return { url: url(), port: wanted };
 }
 
-const URL_FILE = path.join(__dirname, '..', '..', 'logs', 'panel-url.txt');
+const URL_FILE = require('../paths').PANEL_URL_FILE;
 
 /** 지난번에 쓴 열쇠말. 없거나 모양이 이상하면 null. */
 function savedToken() {

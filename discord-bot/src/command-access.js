@@ -17,7 +17,7 @@ const path = require('node:path');
 const { PermissionFlagsBits, ApplicationCommandType } = require('discord.js');
 
 const ROOT = path.join(__dirname);
-const FILE = path.join(__dirname, '..', 'data', 'command-access.json');
+const FILE = require('./paths').ACCESS_FILE;
 const MODES = ['on', 'admin', 'off'];
 const ADMIN_PERMISSION = String(PermissionFlagsBits.ManageGuild);
 

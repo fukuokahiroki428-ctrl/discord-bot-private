@@ -9,13 +9,73 @@ $Root      = Split-Path -Parent $PSScriptRoot
 $BotDir    = Join-Path $Root 'discord-bot'
 $NodeExe   = Join-Path $Root 'tools\nodejs\node.exe'
 $FfmpegBin = Join-Path $Root 'tools\ffmpeg\bin'
-$LogDir    = Join-Path $BotDir 'logs'
+# 봇이 기억하는 것(토큰·키·관리자·서버 기록·로그·백업)은 모두 봇데이터 폴더 하나에 둔다.
+# discord-bot\src\paths.js 와 같은 자리여야 한다. 한쪽을 바꾸면 다른 쪽도 바꿀 것.
+$DataDir   = Join-Path $Root '봇데이터'
+$ConfigDir = Join-Path $DataDir '설정'
+$DbDir     = Join-Path $DataDir '기록'
+$LogDir    = Join-Path $DataDir '로그'
+$BackupDir = Join-Path $DataDir '백업'
+$EnvFile   = Join-Path $ConfigDir '.env'
+$AiFile    = Join-Path $ConfigDir 'ai-providers.json'
+$AdminFile = Join-Path $ConfigDir 'bot-admins.json'
 $BotLog    = Join-Path $LogDir 'bot.log'
 $BotErrLog = Join-Path $LogDir 'bot-error.log'
 # Ollama 는 경로에 한글이 있으면 CUDA 를 못 불러와 GPU 를 안 쓴다. 그래서 작업 폴더가 아니라
 # 영문 경로에 둔다. D 드라이브가 없는 PC 에서는 시스템 드라이브에 둔다.
 $OllamaDir = if (Test-Path 'D:\') { 'D:\ollama' } else { Join-Path $env:SystemDrive 'ollama' }
 $OllamaExe = Join-Path $OllamaDir 'ollama.exe'
+
+# 예전 자리(discord-bot 폴더 여기저기)에 있던 것을 봇데이터로 옮긴다.
+# 새 자리에 이미 있으면 건드리지 않는다. 서버 기록은 봇이 쓰는 중이면 옮기지 않는다.
+function Move-LegacyData {
+    if (Get-BotProcess) { return }
+    $moves = @(
+        @((Join-Path $BotDir '.env'), $EnvFile),
+        @((Join-Path $BotDir 'ai-providers.json'), $AiFile),
+        @((Join-Path $BotDir 'bot-admins.json'), $AdminFile),
+        @((Join-Path $BotDir 'data\command-access.json'), (Join-Path $ConfigDir 'command-access.json'))
+    )
+    $dbNew = Join-Path $DbDir 'bot.db'
+    if (-not (Test-Path $dbNew)) {
+        foreach ($ext in @('', '-wal', '-shm')) {
+            $moves += ,@((Join-Path $BotDir "data\bot.db$ext"), (Join-Path $DbDir "bot.db$ext"))
+        }
+    }
+    $oldLogs = Join-Path $BotDir 'logs'
+    if (Test-Path $oldLogs) {
+        Get-ChildItem $oldLogs -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            $moves += ,@($_.FullName, (Join-Path $LogDir $_.Name))
+        }
+    }
+    $moved = @()
+    foreach ($m in $moves) {
+        if ((Test-Path -LiteralPath $m[0]) -and -not (Test-Path -LiteralPath $m[1])) {
+            New-Item -ItemType Directory -Force (Split-Path $m[1]) | Out-Null
+            try {
+                Move-Item -LiteralPath $m[0] -Destination $m[1] -ErrorAction Stop
+                $moved += (Split-Path $m[0] -Leaf)
+            } catch {
+                Write-Host "  ! $($m[0]) 을(를) 옮기지 못했습니다: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+        }
+    }
+    foreach ($d in @((Join-Path $BotDir 'data'), $oldLogs)) {
+        if ((Test-Path $d) -and -not (Get-ChildItem $d -Force -ErrorAction SilentlyContinue)) { Remove-Item $d -Force -ErrorAction SilentlyContinue }
+    }
+    foreach ($d in @($ConfigDir, $DbDir, $LogDir, $BackupDir)) { New-Item -ItemType Directory -Force $d | Out-Null }
+    if ($moved) { Write-Host "  · 흩어져 있던 파일을 봇데이터 폴더로 옮겼습니다: $($moved -join ', ')" -ForegroundColor Green }
+}
+
+function Open-DataFolder {
+    Move-LegacyData
+    New-Item -ItemType Directory -Force $DataDir | Out-Null
+    Start-Process explorer.exe $DataDir
+    Write-Host "  · 열었습니다: $DataDir" -ForegroundColor Green
+    Write-Host '    설정\  토큰·AI 키·관리자·명령어 공개 범위' -ForegroundColor DarkGray
+    Write-Host '    기록\  서버 기록 (bot.db)   로그\  실행 기록   백업\  기록 자동 백업' -ForegroundColor DarkGray
+    Write-Host '    표를 들여다보거나 지우는 것은 제어판(P번) → 데이터 탭에서 합니다.' -ForegroundColor DarkGray
+}
 
 function Write-Title($text) {
     Write-Host ''
@@ -88,7 +148,8 @@ function Start-BotCore {
     }
 
     if (-not (Test-Path $NodeExe)) { Write-Host "  ! Node.js가 없습니다: $NodeExe" -ForegroundColor Red; return }
-    if (-not (Test-Path (Join-Path $BotDir '.env'))) { Write-Host '  ! .env 파일이 없습니다' -ForegroundColor Red; return }
+    Move-LegacyData
+    if (-not (Test-Path $EnvFile)) { Write-Host "  ! .env 파일이 없습니다: $EnvFile" -ForegroundColor Red; return }
 
     Start-Ollama
 
@@ -294,7 +355,7 @@ function Set-AiMode {
 
     $current = 'auto'
     try {
-        $cfg = Get-Content (Join-Path $BotDir 'ai-providers.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $cfg = Get-Content $AiFile -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($cfg.mode) { $current = $cfg.mode }
     } catch { }
 
@@ -415,7 +476,7 @@ function Register-AutoStart {
 # 봇 관리자 목록. 봇 전체에 걸린 설정(표시 문구, AI 모드)을 건드릴 수 있는 사람들이다.
 # 디스코드 안에서 서로 임명하게 두면 한 서버 관리자가 다른 서버까지 흔들 수 있어
 # 이 PC 에서만 정하게 한다.
-function Get-AdminFile { Join-Path $BotDir 'bot-admins.json' }
+function Get-AdminFile { $AdminFile }
 
 function Read-Admins {
     $file = Get-AdminFile
@@ -500,7 +561,7 @@ function Set-BotAdmins {
 # AI 키. 값은 절대 화면에 찍지 않는다 — 들어 있는지만 센다.
 function Show-AiKeys {
     Write-Title 'AI 토큰'
-    $file = Join-Path $BotDir 'ai-providers.json'
+    $file = $AiFile
     Write-Host "  설정 파일: $file"
     Write-Host ''
 
@@ -1081,7 +1142,7 @@ function Install-Ollama {
 
 function Get-EnvValue {
     param([string]$Key)
-    $file = Join-Path $BotDir '.env'
+    $file = $EnvFile
     if (-not (Test-Path $file)) { return $null }
     $line = Get-Content $file -Encoding UTF8 | Where-Object { $_ -match "^\s*$Key\s*=" } | Select-Object -Last 1
     if (-not $line) { return $null }
@@ -1141,6 +1202,8 @@ function Restore-Backup {
     Write-Host "  ($($zip.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) 에 만든 것 — 토큰, AI 키, 관리자, 서버 기록)"
     if ((Read-Host '  이걸로 되살릴까요? Y / 건너뛰려면 Enter') -notmatch '^[Yy]') { return $false }
     Expand-Archive -LiteralPath $zip.FullName -DestinationPath $Root -Force
+    # 예전 백업은 discord-bot\.env 처럼 옛 자리로 풀린다. 봇데이터로 옮겨 둔다.
+    Move-LegacyData
     Write-Host '  · 되살리기 완료' -ForegroundColor Green
     return $true
 }
@@ -1169,7 +1232,8 @@ function Install-All {
     if (-not (Install-Packages)) { return }
 
     Write-Host '[4/7] 설정 파일' -ForegroundColor Cyan
-    $envFile = Join-Path $BotDir '.env'
+    Move-LegacyData
+    $envFile = $EnvFile
     if (-not (Test-Path $envFile)) { $null = Restore-Backup }
     if (-not (Test-Path $envFile)) {
         Copy-Item (Join-Path $BotDir '.env.example') $envFile
@@ -1181,7 +1245,7 @@ function Install-All {
     } else {
         Write-Host '  · .env: 이미 있음' -ForegroundColor DarkGray
     }
-    $aiFile = Join-Path $BotDir 'ai-providers.json'
+    $aiFile = $AiFile
     if (-not (Test-Path $aiFile)) {
         Copy-Item (Join-Path $BotDir 'ai-providers.example.json') $aiFile
         Write-Host '  · ai-providers.json 을 만들었습니다 (로컬 AI 먼저, Groq·Gemini 는 키를 넣으면 켜짐)' -ForegroundColor DarkGray
@@ -1229,7 +1293,9 @@ function Backup-Bot {
     New-Item -ItemType Directory -Force $dir -ErrorAction SilentlyContinue | Out-Null
     if (-not (Test-Path $dir)) { Write-Host "  ! 폴더를 만들 수 없습니다: $dir" -ForegroundColor Red; return }
 
-    $items = @('discord-bot\.env', 'discord-bot\ai-providers.json', 'discord-bot\bot-admins.json', 'discord-bot\data') |
+    Move-LegacyData
+    # 로그와 자동 백업은 빼고, 설정과 서버 기록만 담는다
+    $items = @('봇데이터\설정', '봇데이터\기록') |
         Where-Object { Test-Path (Join-Path $Root $_) }
     if (-not $items) { Write-Host '  ! 백업할 것이 없습니다.' -ForegroundColor Red; return }
 
@@ -1285,6 +1351,7 @@ function Show-Menu {
         Write-Host '  T. 봇 표시 바꾸기 (게임 중 / 방송 중 ...)'
         Write-Host '  U. 업데이트 (GitHub 에서 최신 코드 받고 재시작)'
         Write-Host '  K. 백업 (토큰 · AI 키 · 서버 기록을 ZIP 으로)'
+        Write-Host '  D. 데이터 폴더 열기 (봇데이터 — 설정·기록·로그·백업이 한곳에)'
         Write-Host '  0. 닫기'
         Write-Host ''
         $choice = Read-Host '  번호 입력'
@@ -1318,11 +1385,15 @@ function Show-Menu {
             { $_ -eq 'T' -or $_ -eq 't' } { Set-Presence }
             { $_ -eq 'U' -or $_ -eq 'u' } { Update-Bot; Read-Host "`n  Enter를 누르면 돌아갑니다" }
             { $_ -eq 'K' -or $_ -eq 'k' } { Backup-Bot; Read-Host "`n  Enter를 누르면 돌아갑니다" }
+            { $_ -eq 'D' -or $_ -eq 'd' } { Open-DataFolder; Read-Host "`n  Enter를 누르면 돌아갑니다" }
             '0' { return }
             default { }
         }
     }
 }
+
+# 새 판으로 처음 열었을 때 옛 자리의 파일을 옮긴다 (봇이 꺼져 있을 때만)
+Move-LegacyData
 
 switch ($Action.ToLower()) {
     'start'   { Start-Bot }

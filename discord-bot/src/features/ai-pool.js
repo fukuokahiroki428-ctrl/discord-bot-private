@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const CONFIG_PATH = path.join(__dirname, '..', '..', 'ai-providers.json');
+const CONFIG_PATH = require('../paths').AI_FILE;
 
 // 429를 받았을 때 그 키를 쉬게 할 기본 시간
 const DEFAULT_COOLDOWN_MS = 60_000;

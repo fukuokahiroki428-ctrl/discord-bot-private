@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const FILE = path.join(__dirname, '..', '..', 'bot-admins.json');
+const FILE = require('../paths').ADMINS_FILE;
 
 let cache = null;
 let stamp = '';
