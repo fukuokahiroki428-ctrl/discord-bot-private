@@ -94,7 +94,15 @@ function channels(client, guildId) {
       canSend: can(c, PermissionFlagsBits.SendMessages),
       canJoin: c.isVoiceBased() ? can(c, PermissionFlagsBits.Connect) : false,
       // 음성 채널에 지금 누가 있는지 (사람 계정 화면처럼)
-      people: c.isVoiceBased() ? [...c.members.values()].map((m) => m.displayName).slice(0, 20) : undefined,
+      people: c.isVoiceBased()
+        ? [...c.members.values()].slice(0, 25).map((m) => ({
+            id: m.id,
+            name: m.displayName,
+            avatar: m.displayAvatarURL({ size: 32 }),
+            mute: Boolean(m.voice.mute),
+            deaf: Boolean(m.voice.deaf),
+          }))
+        : undefined,
     }));
 
   // 열려 있는 스레드 (캐시에 있는 것만)
@@ -109,10 +117,58 @@ function channels(client, guildId) {
 
   return {
     guild: { id: guild.id, name: guild.name, icon: guild.iconURL({ size: 64 }) },
+    // 반응·글에 쓸 서버 이모지 (이모지 고르기 창)
+    emojis: [...guild.emojis.cache.values()].slice(0, 150).map((e) => ({
+      id: e.id,
+      name: e.name,
+      animated: Boolean(e.animated),
+      url: e.imageURL({ size: 48 }),
+    })),
     channels: [...rows, ...threads],
     voice: voiceId ? { id: voiceId, name: guild.channels.cache.get(voiceId)?.name ?? '?' } : null,
     stay: stay ? { id: stay.channel_id, name: guild.channels.cache.get(stay.channel_id)?.name ?? '?' } : null,
   };
+}
+
+/** 왼쪽 서버 아이콘 줄 */
+function guilds(client) {
+  return {
+    me: {
+      id: client.user.id,
+      name: nameOf(client.user),
+      avatar: client.user.displayAvatarURL({ size: 64 }),
+      status: client.user.presence?.status ?? 'online',
+    },
+    guilds: [...client.guilds.cache.values()]
+      .sort((a, b) => (a.joinedTimestamp ?? 0) - (b.joinedTimestamp ?? 0))
+      .map((g) => ({ id: g.id, name: g.name, icon: g.iconURL({ size: 64 }) })),
+  };
+}
+
+/**
+ * 오른쪽 멤버 목록. 디스코드처럼 따로 표시되는 역할별로 묶는다.
+ * 접속 상태는 특별 권한(Presence)이 있어야 알 수 있어 나누지 않는다.
+ */
+function members(client, guildId) {
+  const guild = guildOf(client, guildId);
+  const list = [...guild.members.cache.values()].slice(0, 400);
+  const groups = new Map();
+  for (const m of list) {
+    const role = m.roles.hoist;
+    const key = role ? role.id : '';
+    if (!groups.has(key)) groups.set(key, { name: role ? role.name : '멤버', position: role ? role.position : -1, members: [] });
+    groups.get(key).members.push({
+      id: m.id,
+      name: m.displayName,
+      tag: m.user.username,
+      avatar: m.displayAvatarURL({ size: 64 }),
+      color: m.displayHexColor !== '#000000' ? m.displayHexColor : null,
+      bot: m.user.bot,
+    });
+  }
+  const out = [...groups.values()].sort((a, b) => b.position - a.position);
+  for (const g of out) g.members.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  return { total: guild.memberCount, shown: list.length, groups: out };
 }
 
 /** 메시지 한 개를 화면에 그릴 수 있는 모양으로. 멘션은 이름으로 바꿔 준다. */
@@ -129,6 +185,10 @@ function shape(client, message) {
     id: message.id,
     channelId: message.channelId,
     author: message.member?.displayName ?? nameOf(message.author),
+    // 이름 색 (가장 높은 색 있는 역할). 없으면 null
+    color: message.member && message.member.displayHexColor !== '#000000' ? message.member.displayHexColor : null,
+    // 들어옴·고정 알림 같은 시스템 메시지
+    system: message.system,
     authorId: message.author.id,
     avatar: message.author.displayAvatarURL({ size: 64 }),
     bot: message.author.bot,
@@ -138,10 +198,27 @@ function shape(client, message) {
     pinned: message.pinned,
     text,
     raw: String(message.content ?? ''),
-    embeds: message.embeds
-      .map((e) => [e.title, e.description].filter(Boolean).join(' — '))
-      .filter(Boolean)
-      .map((s) => s.slice(0, 300)),
+    // 디스코드 화면이 원래 글(raw)의 <@ID> 를 이름 딱지로 그릴 수 있게 이름을 같이 준다
+    names: {
+      users: Object.fromEntries(
+        [...message.mentions.users.values()].map((u) => [u.id, guild?.members.cache.get(u.id)?.displayName ?? nameOf(u)]),
+      ),
+      roles: Object.fromEntries(
+        [...message.mentions.roles.values()].map((r) => [r.id, { name: r.name, color: r.hexColor !== '#000000' ? r.hexColor : null }]),
+      ),
+      channels: Object.fromEntries([...message.mentions.channels.values()].map((c) => [c.id, c.name ?? 'DM'])),
+    },
+    mentionsMe: message.mentions.users.has(client.user.id) || message.mentions.everyone,
+    embeds: message.embeds.slice(0, 5).map((e) => ({
+      color: e.hexColor ?? null,
+      author: e.author?.name ?? '',
+      title: e.title ?? '',
+      url: e.url ?? '',
+      description: String(e.description ?? '').slice(0, 1500),
+      fields: e.fields.slice(0, 10).map((f) => ({ name: f.name, value: String(f.value).slice(0, 300), inline: f.inline })),
+      image: e.image?.url ?? e.thumbnail?.url ?? null,
+      footer: e.footer?.text ?? '',
+    })),
     files: [...message.attachments.values()].map((a) => ({
       name: a.name,
       url: a.url,
@@ -296,7 +373,7 @@ async function voiceJoin(client, { guildId, channelId }) {
   const channel = guild.channels.cache.get(String(channelId));
   if (!channel?.isVoiceBased()) throw new Error('음성 채널이 아닙니다.');
   if (keeper.busy(guild.id)) {
-    throw new Error('지금 음악이나 읽어주기가 음성 연결을 쓰고 있습니다. 끝난 뒤에 옮기세요.');
+    throw new Error('지금 음악·읽어주기·통화가 음성 연결을 쓰고 있습니다. 끝난 뒤에 옮기세요.');
   }
   // 다른 채널에 붙어 있으면 먼저 떼야 새 채널로 옮겨 간다
   const conn = getVoiceConnection(guild.id);
@@ -315,7 +392,7 @@ async function voiceJoin(client, { guildId, channelId }) {
 function voiceLeave(client, { guildId }) {
   const guild = guildOf(client, guildId);
   if (keeper.busy(guild.id)) {
-    throw new Error('지금 음악이나 읽어주기가 음성 연결을 쓰고 있습니다. 음악 탭에서 정지하세요.');
+    throw new Error('지금 음악·읽어주기·통화가 음성 연결을 쓰고 있습니다. 음악은 음악 탭에서 정지하고, 통화는 통화 화면에서 끊으세요.');
   }
   const wasStay = keeper.disable(guild.id);
   const conn = getVoiceConnection(guild.id);
@@ -325,4 +402,4 @@ function voiceLeave(client, { guildId }) {
   return { done: '음성 채널에서 나왔습니다. (대기 상주도 껐습니다)' };
 }
 
-module.exports = { channels, messages, findUsers, openDm, act, MAX_FILE_BYTES };
+module.exports = { guilds, members, channels, messages, findUsers, openDm, act, MAX_FILE_BYTES };

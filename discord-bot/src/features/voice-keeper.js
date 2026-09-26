@@ -54,9 +54,14 @@ function ttsOwns(guildId) {
   return Boolean(require('./tts').session(guildId));
 }
 
-/** 음악이나 읽어주기가 연결을 쓰고 있으면 대기 상주는 손대지 않는다 */
+/** 제어판에서 봇 계정으로 음성 통화 중인가 (voice-call.js). 통화는 다른 음성 라이브러리를 쓴다. */
+function callOwns(guildId) {
+  return require('./voice-call').active(guildId);
+}
+
+/** 음악·읽어주기·통화가 연결을 쓰고 있으면 대기 상주는 손대지 않는다 */
 function busy(guildId) {
-  return musicOwns(guildId) || ttsOwns(guildId);
+  return musicOwns(guildId) || ttsOwns(guildId) || callOwns(guildId);
 }
 
 /**

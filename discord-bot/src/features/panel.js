@@ -15,7 +15,10 @@ const path = require('node:path');
 
 const api = require('./panel-api');
 const manual = require('./panel-manual');
+const wsLite = require('./ws-lite');
+const voiceCall = require('./voice-call');
 const { PAGE } = require('./panel-ui');
+const { DISCORD_PAGE } = require('./panel-discord');
 
 let server = null;
 let token = null;
@@ -61,7 +64,11 @@ async function route(client, req, here) {
     return api.guildStats(client, guildId, Number(days) || 14);
   }
 
-  // 수동 조종 탭 (panel-manual.js)
+  // 수동 조종 탭 · 디스코드 화면 (panel-manual.js)
+  if (req.method === 'GET' && p === '/api/manual/guilds') return manual.guilds(client);
+  if (req.method === 'GET' && p.startsWith('/api/manual/members/')) {
+    return manual.members(client, p.slice('/api/manual/members/'.length));
+  }
   if (req.method === 'GET' && p.startsWith('/api/manual/channels/')) {
     return manual.channels(client, p.slice('/api/manual/channels/'.length));
   }
@@ -134,6 +141,10 @@ function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
     if (req.method === 'GET' && here.pathname === '/') {
       return send(200, 'text/html; charset=utf-8', PAGE);
     }
+    // 디스코드 앱처럼 생긴 수동 조종 화면
+    if (req.method === 'GET' && here.pathname === '/discord') {
+      return send(200, 'text/html; charset=utf-8', DISCORD_PAGE);
+    }
 
     try {
       const result = await route(client, req, here);
@@ -144,6 +155,20 @@ function start(client, wanted = Number(process.env.PANEL_PORT ?? 5123)) {
       console.error(`[제어판] ${here.pathname} — ${err.message}`);
       return send(400, 'application/json', JSON.stringify({ error: err.message }));
     }
+  });
+
+  // 음성 통화용 웹소켓 (/voice). 열쇠말과, 이 제어판 화면에서 연 것인지(Origin)를 둘 다 본다.
+  // Origin 을 안 보면 다른 웹사이트가 열쇠말을 알아낸 경우 봇 마이크를 쓸 수 있게 된다.
+  server.on('upgrade', (req, socket) => {
+    const here = new URL(req.url, 'http://127.0.0.1');
+    const origin = String(req.headers.origin ?? '');
+    const okOrigin = origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`;
+    if (here.pathname !== '/voice' || here.searchParams.get('k') !== token || !okOrigin) {
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      return;
+    }
+    const ws = wsLite.accept(req, socket);
+    if (ws) voiceCall.attach(client, ws);
   });
 
   server.on('error', (err) => {
