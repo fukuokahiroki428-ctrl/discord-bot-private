@@ -13,10 +13,8 @@ const ai = require('../features/ai');
 const tools = require('../tools');
 const keeper = require('../features/voice-keeper');
 
-// 봇 관리.bat 가 봇의 출력을 여기로 받아 적는다 (scripts\bot-control.ps1 의 $LogDir)
-const LOG_DIR = path.join(__dirname, '..', '..', 'logs');
-const BOT_LOG = path.join(LOG_DIR, 'bot.log');
-const ERR_LOG = path.join(LOG_DIR, 'bot-error.log');
+// 봇 관리.bat 가 봇의 출력을 봇데이터\로그 로 받아 적는다 (scripts\bot-control.ps1 의 $LogDir)
+const paths = require('../paths');
 
 // 로그 끝에서 이만큼만 읽는다. 며칠 켜두면 파일이 커지는데 통째로 읽을 이유가 없다.
 const TAIL_BYTES = 512 * 1024;
@@ -158,12 +156,13 @@ async function statusReport(client) {
 }
 
 function logReport(kind, count) {
-  const out = tailLines(BOT_LOG);
-  const err = tailLines(ERR_LOG);
+  const logDir = paths.activeLogDir();
+  const out = tailLines(path.join(logDir, 'bot.log'));
+  const err = tailLines(path.join(logDir, 'bot-error.log'));
   if (!out.length && !err.length) {
     return [
       '로그 파일이 없습니다.',
-      `찾은 곳: ${LOG_DIR}`,
+      `찾은 곳: ${logDir}`,
       '봇 관리.bat 로 켠 경우에만 로그가 남습니다.',
     ].join('\n');
   }

@@ -1,4 +1,5 @@
-require('dotenv').config();
+// 토큰은 봇데이터\설정\.env 에 있다 (paths 가 옛 자리에서 옮겨 온다)
+require('dotenv').config({ path: require('./paths').ENV_FILE, quiet: true });
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -156,6 +157,7 @@ client.once(Events.ClientReady, async (c) => {
     ],
     ['예약', () => require('./features/schedule').start(client)],
     ['범프 알림', () => require('./features/bump').start(client)],
+    ['기록 자동 백업', () => require('./features/data-admin').startAutoBackup()],
     [
       '읽기',
       () => {
@@ -243,7 +245,7 @@ process.on('uncaughtException', (err) => survive('처리되지 않은 예외', e
 
 if (!process.env.DISCORD_TOKEN) {
   console.error('.env 파일에 DISCORD_TOKEN 이 없습니다.');
-  console.error('   discord-bot\\.env 를 메모장으로 열어 토큰을 넣어주세요.');
+  console.error('   봇데이터\\설정\\.env 를 메모장으로 열어 토큰을 넣어주세요.');
   process.exit(1);
 }
 

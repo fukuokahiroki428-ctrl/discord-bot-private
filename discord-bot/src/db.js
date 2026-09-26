@@ -2,10 +2,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-// 평소에는 data\bot.db 를 쓴다.
+// 평소에는 봇데이터\기록\bot.db 를 쓴다 (src/paths.js).
 // BOT_DB_PATH 를 넣으면 그쪽을 쓰는데, 점검 스크립트가 진짜 데이터를
 // 건드리지 않고 돌아보기 위한 것이다. 평소 실행에는 이 값을 넣지 않는다.
-const dbPath = process.env.BOT_DB_PATH || path.join(__dirname, '..', 'data', 'bot.db');
+const dbPath = require('./paths').DB_FILE;
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
 const db = new DatabaseSync(dbPath);

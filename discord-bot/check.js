@@ -1,6 +1,7 @@
 // 봇을 켜기 전에 문제가 없는지 미리 확인하는 점검 스크립트.
 //   실행:  node check.js   (또는 "점검.bat" 더블클릭)
-require('dotenv').config();
+const paths = require('./src/paths');
+require('dotenv').config({ path: paths.ENV_FILE, quiet: true });
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,9 +22,9 @@ const fail = (msg) => {
 console.log('\n=== 디스코드 봇 점검 ===\n');
 
 // 1. .env
-console.log('[1] 설정 파일 (.env)');
-if (!fs.existsSync(path.join(__dirname, '.env'))) {
-  fail('.env 파일이 없습니다. .env.example 을 복사해서 만드세요.');
+console.log('[1] 설정 파일 (봇데이터\\설정\\.env)');
+if (!fs.existsSync(paths.ENV_FILE)) {
+  fail(`.env 파일이 없습니다: ${paths.ENV_FILE} — discord-bot\\.env.example 을 복사해서 만드세요.`);
 } else {
   for (const key of ['DISCORD_TOKEN', 'CLIENT_ID']) {
     if (process.env[key]?.trim()) ok(`${key} 설정됨`);

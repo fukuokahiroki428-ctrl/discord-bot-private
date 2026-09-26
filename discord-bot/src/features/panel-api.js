@@ -22,7 +22,7 @@ const keeper = require('./voice-keeper');
 const { getConfig } = require('../db');
 const { nameOf } = require('../names');
 
-const LOG_DIR = path.join(__dirname, '..', '..', 'logs');
+const paths = require('../paths');
 
 /** 지금 상태를 한 덩어리로 모아준다. 화면은 이것만 보고 그린다. */
 async function state(client) {
@@ -288,7 +288,7 @@ function readLog(lines = 200) {
   ]) {
     let text = '';
     try {
-      text = fs.readFileSync(path.join(LOG_DIR, file), 'utf8');
+      text = fs.readFileSync(path.join(paths.activeLogDir(), file), 'utf8');
     } catch {
       continue;
     }

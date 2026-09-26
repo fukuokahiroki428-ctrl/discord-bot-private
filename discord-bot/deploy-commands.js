@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ path: require('./src/paths').ENV_FILE, quiet: true });
 
 const { REST, Routes } = require('discord.js');
 

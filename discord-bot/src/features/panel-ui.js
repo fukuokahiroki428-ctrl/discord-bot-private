@@ -136,6 +136,10 @@ const PAGE = String.raw`<!doctype html>
   @media (max-width:760px) { .mc { grid-template-columns:1fr; height:auto; }
     .mc .side { max-height:260px; } .mc .chat { height:70vh; } .mm { flex-wrap:wrap; } .mm .tools { display:flex; flex-wrap:wrap; position:static; flex-basis:100%; margin-left:46px; } }
 
+  #dTables td, #dView td, #dView th { font-size:13px; }
+  #dTables tr.click { cursor:pointer; } #dTables tr.click:hover td { background:#2e3035; }
+  #dView { overflow-x:auto; } #dView table { min-width:600px; } #dView td { max-width:260px; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; font-family:Consolas,"D2Coding",monospace; }
   #log { background:#111214; border:1px solid #35373c; border-radius:6px; padding:10px;
          height:440px; overflow-y:auto; font-family:Consolas,"D2Coding",monospace; font-size:12px;
          line-height:1.55; white-space:pre-wrap; word-break:break-all; }
@@ -162,6 +166,7 @@ const PAGE = String.raw`<!doctype html>
   <button data-tab="manual">수동 조종</button>
   <button data-tab="servers">서버</button>
   <button data-tab="commands">명령어</button>
+  <button data-tab="data">데이터</button>
   <button data-tab="log">로그</button>
 </nav>
 
@@ -385,6 +390,50 @@ const PAGE = String.raw`<!doctype html>
     <div class="card"><table id="cList"></table></div>
   </section>
 
+  <section id="data">
+    <h2>봇데이터 폴더</h2>
+    <div class="card">
+      <div class="dim">봇이 기억하는 것은 모두 이 폴더 하나에 있습니다. 다른 PC 로 옮길 때는 폴더째 복사하세요.</div>
+      <div id="dFolder" style="margin:8px 0;font-family:Consolas,monospace;word-break:break-all"></div>
+      <div class="row">
+        <button class="act sub" onclick="dataDo('open','')">폴더 열기</button>
+        <button class="act sub" onclick="dataDo('open','설정')">설정</button>
+        <button class="act sub" onclick="dataDo('open','기록')">기록</button>
+        <button class="act sub" onclick="dataDo('open','로그')">로그</button>
+        <button class="act sub" onclick="dataDo('open','백업')">백업</button>
+      </div>
+      <table id="dFiles" style="margin-top:10px"></table>
+      <div class="warn">설정 파일에는 토큰·키가 있어 여기서 내용을 보여주지 않습니다. 고칠 때는 [봇 관리] 메뉴(C·B번)나 메모장으로 여세요.</div>
+    </div>
+
+    <h2>서버 기록 (bot.db)</h2>
+    <div class="card">
+      <div id="dDb" class="dim"></div>
+      <div class="row">
+        <button class="act" onclick="dataDo('backup')">지금 백업</button>
+        <button class="act sub" onclick="dataDo('optimize')">정리 (용량 줄이기)</button>
+      </div>
+      <div class="dim" style="margin-top:8px;font-size:12px">하루 한 번 저절로 백업하고 14개까지 남깁니다. 봇이 켜져 있어도 안전하게 복사합니다.</div>
+      <table id="dBackups" style="margin-top:8px"></table>
+      <div class="msg" id="dMsg"></div>
+    </div>
+
+    <h2>기록 지우기</h2>
+    <div class="card">
+      <div id="dOrphan"></div>
+      <label>서버 하나의 기록을 모두 지우기 (레벨·지갑·경고·설정 …)</label>
+      <div class="row">
+        <select id="dGuild" style="flex:1"></select>
+        <button class="act danger" onclick="clearGuildData()">이 서버 기록 지우기</button>
+      </div>
+      <div class="dim" style="font-size:12px;margin-top:6px">지우기 전에 늘 백업을 먼저 만듭니다. 잘못 지웠으면 백업 폴더의 파일로 되돌릴 수 있습니다.</div>
+    </div>
+
+    <h2>표</h2>
+    <div class="card"><table id="dTables"></table></div>
+    <div id="dView"></div>
+  </section>
+
   <section id="log">
     <h2>실시간 로그</h2>
     <div class="row" style="margin-bottom:8px">
@@ -432,6 +481,7 @@ document.querySelectorAll('nav button').forEach((b) => {
     $(b.dataset.tab).classList.add('on');
     if (b.dataset.tab === 'log') loadLog();
     if (b.dataset.tab === 'commands') loadCommands();
+    if (b.dataset.tab === 'data') loadData();
     // 수동 조종은 채팅 화면이라 넓게 쓴다
     document.querySelector('main').classList.toggle('wide', b.dataset.tab === 'manual');
     if (b.dataset.tab === 'manual' && !MC.guild && $('mGuild').value) mLoadChannels();
@@ -777,6 +827,87 @@ async function loadLog() {
       '<div class="' + (l.kind === 'err' ? 'err' : '') + '">' + esc(l.text) + '</div>').join('');
     if (bottom) box.scrollTop = box.scrollHeight;
   } catch (e) { $('log').textContent = e.message; }
+}
+
+// ── 데이터 탭 ─────────────────────────────────────────────
+let D = null;
+const mb = (n) => n === null || n === undefined ? '-' : n < 1024 * 1024 ? (n / 1024).toFixed(1) + 'KB' : (n / 1024 / 1024).toFixed(2) + 'MB';
+
+async function loadData() {
+  try { D = await api('data'); drawData(); }
+  catch (e) { say('dMsg', e.message, false); }
+}
+
+function drawData() {
+  $('dFolder').textContent = D.folder;
+  $('dFiles').innerHTML = D.configFiles.map((f) =>
+    '<tr><td class="k">설정\\' + esc(f.name) + '</td><td>' + esc(f.what) + '</td><td class="' + (f.size === null ? 'no' : 'ok') + '">' +
+    (f.size === null ? '없음' : '있음 (' + mb(f.size) + ')') + '</td></tr>').join('');
+  $('dDb').textContent = D.dbFile + ' · ' + mb(D.dbSize) + ' · 표 ' + D.tables.length + '개 · ' +
+    D.tables.reduce((a, t) => a + t.rows, 0).toLocaleString('ko') + '줄';
+  $('dBackups').innerHTML = D.backups.length
+    ? '<tr><th>백업</th><th>크기</th><th>만든 때</th></tr>' + D.backups.slice(0, 8).map((b) =>
+        '<tr><td>' + esc(b.name) + '</td><td class="dim">' + mb(b.size) + '</td><td class="dim">' + new Date(b.at).toLocaleString('ko') + '</td></tr>').join('')
+    : '<tr><td class="dim">아직 백업이 없습니다.</td></tr>';
+  $('dOrphan').innerHTML = D.orphanTotal
+    ? '봇이 이미 나간 서버의 기록이 <b>' + D.orphanTotal.toLocaleString('ko') + '줄</b> 남아 있습니다. ' +
+      '<button class="act sub" style="margin:0 0 0 6px" onclick="cleanOrphans()">지우기</button>'
+    : '<span class="dim">봇이 나간 서버의 기록은 남아 있지 않습니다.</span>';
+  const sel = $('dGuild');
+  if (sel.options.length !== D.guilds.length) sel.innerHTML = D.guilds.map((g) => '<option value="' + g.id + '">' + esc(g.name) + '</option>').join('');
+  $('dTables').innerHTML = '<tr><th>표</th><th>무엇</th><th>줄</th><th></th></tr>' + D.tables.map((t) =>
+    '<tr class="click" onclick="openTable(\'' + t.name + '\', 0)"><td>' + esc(t.name) + '</td><td>' + esc(t.label) + '</td>' +
+    '<td>' + t.rows.toLocaleString('ko') + '</td><td class="dim">' + (t.orphan ? '나간 서버 ' + t.orphan : '') + '</td></tr>').join('');
+}
+
+async function dataDo(action, which) {
+  try {
+    const r = await api('data', { action, which });
+    say('dMsg', r.done, true);
+    if (action !== 'open') loadData();
+  } catch (e) { say('dMsg', e.message, false); }
+}
+
+async function cleanOrphans() {
+  if (!confirm('봇이 나간 서버의 기록 ' + D.orphanTotal + '줄을 지울까요? (먼저 백업합니다)')) return;
+  await dataDo('clean');
+}
+
+async function clearGuildData() {
+  const sel = $('dGuild');
+  const name = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : '';
+  const typed = prompt('"' + name + '" 서버의 레벨·지갑·경고·설정 등 기록을 모두 지웁니다.\n정말이면 서버 이름을 그대로 적으세요.');
+  if (typed === null) return;
+  if (typed.trim() !== name) return say('dMsg', '서버 이름이 달라서 지우지 않았습니다.', false);
+  try {
+    const r = await api('data', { action: 'clearGuild', guildId: sel.value });
+    say('dMsg', r.done, true);
+    loadData();
+  } catch (e) { say('dMsg', e.message, false); }
+}
+
+let DV = { table: '', search: '' };
+async function openTable(table, page) {
+  if (DV.table !== table) DV = { table, search: '' };
+  try {
+    const r = await api('data/table/' + encodeURIComponent(table) + '/' + page + (DV.search ? '/' + encodeURIComponent(DV.search) : ''));
+    const guildName = {};
+    (D ? D.guilds : []).forEach((g) => { guildName[g.id] = g.name; });
+    const gi = r.columns.indexOf('guild_id');
+    $('dView').innerHTML = '<h2>' + esc(r.table) + (r.label ? ' — ' + esc(r.label) : '') + '</h2><div class="card">' +
+      '<div class="row"><input id="dSearch" placeholder="찾기 (어느 칸이든)" value="' + esc(DV.search) + '" style="flex:1" ' +
+      'onkeydown="if(event.key===\'Enter\'){DV.search=this.value;openTable(DV.table,0)}">' +
+      '<button class="act sub" style="margin:0" onclick="location.href=\'/api/data/csv/' + encodeURIComponent(r.table) + '\' + K">CSV 로 받기 (엑셀)</button></div>' +
+      '<div class="dim" style="margin:8px 0">' + r.total.toLocaleString('ko') + '줄 · ' + (r.page + 1) + '/' + r.pages + '쪽 · 읽기만 됩니다</div>' +
+      '<table><tr>' + r.columns.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>' +
+      r.rows.map((row) => '<tr>' + row.map((v, i) => '<td title="' + esc(v) + '">' +
+        (v === null ? '<span class="dim">-</span>' : esc(v) + (i === gi && guildName[v] ? ' <span class="dim">(' + esc(guildName[v]) + ')</span>' : '')) + '</td>').join('') + '</tr>').join('') +
+      '</table><div class="row">' +
+      (r.page > 0 ? '<button class="act sub" onclick="openTable(DV.table,' + (r.page - 1) + ')">이전</button>' : '') +
+      (r.page + 1 < r.pages ? '<button class="act sub" onclick="openTable(DV.table,' + (r.page + 1) + ')">다음</button>' : '') +
+      '</div></div>';
+    $('dView').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { say('dMsg', e.message, false); }
 }
 
 let C = null;
