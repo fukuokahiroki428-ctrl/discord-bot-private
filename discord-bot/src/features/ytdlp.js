@@ -55,7 +55,9 @@ function ytdlpPath() {
  * 없으면 봇이 쓰는 Node 로 대신한다. 둘 다 없으면 저음질만 잡히지만 재생은 된다.
  */
 function baseArgs() {
-  const args = ['--no-playlist', '--no-warnings', '--no-progress'];
+  // 경고는 끄지 않는다. 받기가 실패했을 때 원인이 대개 경고 쪽에 먼저 찍힌다.
+  // (--print 결과는 stdout 으로, 경고는 stderr 로 가므로 섞이지 않는다)
+  const args = ['--no-playlist', '--no-progress'];
 
   const deno = tool('Deno');
   if (deno?.ok) {
@@ -93,9 +95,13 @@ function runOnce(args, { timeout = 300000 } = {}) {
         if (err.killed) {
           return reject(new Error('시간이 너무 오래 걸려 그만두었습니다.'));
         }
-        const last = text.split('\n').filter(Boolean).pop();
+        const lines = text.split('\n').filter(Boolean);
+        const last = lines.filter((l) => !/^WARNING:/.test(l)).pop() ?? lines.pop();
         const error = new Error((last ?? '알 수 없는 오류').slice(0, 200));
         error.retryable = RETRYABLE.test(text);
+        error.forbidden = /HTTP Error 403/i.test(text);
+        // 원인은 대개 경고 쪽에 먼저 나온다 (자바스크립트 풀이 실패, 형식 없음 등)
+        error.warnings = lines.filter((l) => /^WARNING:/.test(l)).slice(-5);
         return reject(error);
       },
     );
@@ -122,6 +128,70 @@ async function run(args, options = {}) {
     }
   }
   throw last;
+}
+
+// ── 유튜브가 403 을 줄 때 ──────────────────────────────────────
+// 제목은 받아지는데 영상 데이터에서 403 이 나는 것은, 대개 유튜브가 방식을 바꿨는데
+// yt-dlp 가 아직 옛 버전이라서다. 로그인·쿠키 같은 우회가 아니라 yt-dlp 를 새로 받으면 풀린다.
+// 그래서 403 이 나면 한 번 스스로 갱신하고 다시 해본다. 너무 자주 갱신하지 않게 간격을 둔다.
+const AUTO_UPDATE_GAP_MS = 6 * 60 * 60_000;
+let lastAutoUpdate = 0;
+let updating = null;
+
+/** yt-dlp -U 를 봇을 멈추지 않고 돌린다 (execFileSync 를 쓰면 그동안 음악도 끊긴다) */
+function updateAsync() {
+  if (updating) return updating;
+  updating = new Promise((resolve) => {
+    execFile(ytdlpPath(), ['-U'], { timeout: 180_000, windowsHide: true }, (err, stdout, stderr) => {
+      const text = String(stdout || stderr || err?.message || '').trim().split('\n').slice(-2).join(' ');
+      resolve({ ok: !err, text: text.slice(0, 200) });
+    });
+  }).finally(() => {
+    updating = null;
+  });
+  return updating;
+}
+
+function logFailure(err) {
+  for (const w of err.warnings ?? []) console.warn(`[받기]   ${w.slice(0, 300)}`);
+}
+
+/**
+ * run() 과 같지만, 유튜브 403 이면 yt-dlp 를 갱신하고 한 번 더 해본다.
+ * onUpdate 는 갱신을 시작할 때 부른다 (사용자에게 "갱신 중" 을 알리려고).
+ */
+async function runWithUpdate(args, { onUpdate, ...options } = {}) {
+  try {
+    return await run(args, options);
+  } catch (err) {
+    logFailure(err);
+    if (!err.forbidden || Date.now() - lastAutoUpdate < AUTO_UPDATE_GAP_MS) throw friendly(err);
+
+    lastAutoUpdate = Date.now();
+    console.log('[받기] 유튜브 403 — yt-dlp 를 최신으로 갱신하고 다시 해봅니다');
+    onUpdate?.();
+    const updated = await updateAsync();
+    console.log(`[받기] yt-dlp 갱신: ${updated.ok ? '완료' : '실패'} — ${updated.text}`);
+    try {
+      return await run(args, options);
+    } catch (again) {
+      logFailure(again);
+      throw friendly(again, true);
+    }
+  }
+}
+
+/** 403 을 알아들을 수 있는 말로 */
+function friendly(err, afterUpdate = false) {
+  if (!err.forbidden) return err;
+  const out = new Error(
+    afterUpdate
+      ? '유튜브가 영상 받기를 거부했습니다 (403). yt-dlp 를 최신으로 갱신하고 다시 해봤지만 같았습니다.'
+      : '유튜브가 영상 받기를 거부했습니다 (403).',
+  );
+  out.forbidden = true;
+  out.afterUpdate = afterUpdate;
+  return out;
 }
 
 /** 받기 전에 제목·길이를 먼저 확인한다. */
@@ -179,7 +249,7 @@ function existing(title) {
 }
 
 /** 음원을 받아 music 폴더 아래 "받은 음원" 에 넣는다. */
-async function download(url, { onStart } = {}) {
+async function download(url, { onStart, onUpdate } = {}) {
   fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
   const meta = await info(url);
@@ -203,7 +273,7 @@ async function download(url, { onStart } = {}) {
   if (ffmpeg?.ok) args.push('--ffmpeg-location', path.dirname(ffmpeg.path));
   args.push('-o', path.join(DOWNLOAD_DIR, `${safeName(meta.title)}.%(ext)s`), url);
 
-  await run(args);
+  await runWithUpdate(args, { onUpdate });
 
   const made = existing(meta.title);
   if (!made) throw new Error('받기는 했는데 파일을 찾지 못했습니다.');
@@ -261,7 +331,7 @@ async function fetchMedia(
   args.push('-o', path.join(dir, `${base}.%(ext)s`), url);
 
   const before = new Set(fs.readdirSync(dir));
-  await run(args);
+  await runWithUpdate(args);
 
   const made = fs
     .readdirSync(dir)
