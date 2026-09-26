@@ -4,6 +4,7 @@ const { render } = require('../commands/welcome');
 const log = require('../features/serverlog');
 const stats = require('../features/stats');
 const invites = require('../features/invites');
+const security = require('../features/security');
 
 module.exports = {
   name: Events.GuildMemberAdd,
@@ -29,6 +30,13 @@ module.exports = {
         `지금 인원: ${member.guild.memberCount}명`,
       ],
     });
+
+    // 보안 — 레이드 중이거나 새 계정이라 내보냈으면 환영하지 않는다
+    const stopped = await security.onJoin(member).catch((err) => {
+      console.error(`[보안] ${err.message}`);
+      return false;
+    });
+    if (stopped) return;
 
     const config = getConfig(member.guild.id);
     if (!config.welcome_channel) return;

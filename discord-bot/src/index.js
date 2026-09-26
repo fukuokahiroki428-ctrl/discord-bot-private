@@ -35,6 +35,7 @@ const client = new Client({
     GatewayIntentBits.MessageContent, // 욕설 필터 / 멘션 대화 / 메시지 로그
     GatewayIntentBits.GuildVoiceStates, // 음악 / 임시 음성채널
     GatewayIntentBits.GuildInvites, // 초대 추적 (특별 권한 아님)
+    GatewayIntentBits.GuildModeration, // 보안 테러 방지 — 감사 로그 알림 (특별 권한 아님)
   ],
   // Partial 을 켜지 않으면 캐시에 없는(=봇이 켜지기 전) 메시지의 삭제·수정은
   // 이벤트 자체가 오지 않는다. 오래된 메시지도 기록하려면 필요하다.
@@ -154,6 +155,7 @@ client.once(Events.ClientReady, async (c) => {
       },
     ],
     ['예약', () => require('./features/schedule').start(client)],
+    ['범프 알림', () => require('./features/bump').start(client)],
     [
       '읽기',
       () => {
