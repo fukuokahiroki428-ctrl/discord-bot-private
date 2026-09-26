@@ -61,13 +61,14 @@ async function state(client) {
       .map((g) => ({ id: g.id, name: g.name, quality: music.qualityMode(g.id), voice: queueInfo(g.id) }))
       .filter((g) => g.voice),
     admins: botadmin.list(),
-    tools: tools.probeAll().map((t) => ({
+    // probeAll() 은 도구를 전부 실행해 보느라 봇을 몇 초씩 멈춘다. 5초마다 불리는 곳이라 기억해 둔 것을 쓴다
+    tools: tools.cachedProbes().map((t) => ({
       label: t.label,
       ok: t.ok,
       detail: t.ok ? String(t.version).split('\n')[0].slice(0, 48) : t.reason,
     })),
     ai: await aiInfo(),
-    library: library.count(),
+    library: library.count({ cached: true }),
     workspace: ws.ready() ? ws.counts() : null,
   };
 }

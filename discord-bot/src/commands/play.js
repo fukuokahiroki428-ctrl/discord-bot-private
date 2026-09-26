@@ -69,6 +69,11 @@ module.exports = {
     if (ytdlp.canTry(query)) {
       try {
         downloaded = await ytdlp.download(query, {
+          onUpdate: () => {
+            interaction
+              .editReply('유튜브가 거부해서 받기 도구(yt-dlp)를 최신으로 갱신하는 중입니다. 30초쯤 걸립니다...')
+              .catch(() => {});
+          },
           onStart: (meta) => {
             interaction
               .editReply(
@@ -89,8 +94,14 @@ module.exports = {
             [
               `받지 못했습니다: ${err.message}`,
               '',
-              '유튜브가 가끔 막습니다. 세 번까지 다시 시도했는데도 안 됐습니다.',
-              '잠시 뒤 다시 해보시거나, 다른 링크로 해보세요.',
+              ...(err.forbidden
+                ? [
+                    err.afterUpdate
+                      ? '최신 yt-dlp 도 막혔으면 유튜브가 막 방식을 바꾼 것입니다. 보통 며칠 안에 yt-dlp 가 따라잡습니다.'
+                      : '최근에 이미 yt-dlp 를 갱신했습니다. 유튜브가 막 방식을 바꾼 것일 수 있으니 조금 뒤 다시 해보세요.',
+                    '그동안은 다른 영상이나 사운드클라우드로 해보세요.',
+                  ]
+                : ['세 번까지 다시 시도했는데도 안 됐습니다.', '잠시 뒤 다시 해보시거나, 다른 링크로 해보세요.']),
             ].join('\n'),
           );
         }

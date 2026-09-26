@@ -88,8 +88,12 @@ function resolve(value) {
   return hits[0] ?? null;
 }
 
-function count() {
-  return scan().length;
+/**
+ * 곡 수. cached 면 폴더를 다시 훑지 않고 알고 있는 수를 준다 — 제어판처럼 자주 부르는 곳에서
+ * 음악 폴더 전체를 훑으면(동기식이라) 그동안 봇이 멈춰 음악이 끊긴다.
+ */
+function count({ cached = false } = {}) {
+  return cached && scannedAt ? cache.length : scan().length;
 }
 
 module.exports = { search, resolve, scan, count, MUSIC_DIR };
