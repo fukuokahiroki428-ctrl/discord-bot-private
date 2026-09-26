@@ -9,7 +9,7 @@ module.exports = {
     .addStringOption((o) =>
       o
         .setName('노래')
-        .setDescription('노래 제목, 유튜브 링크·재생목록, 또는 music 폴더 곡 (자동완성)')
+        .setDescription('노래 제목을 다 치고 Enter (유튜브에서 찾음). 링크·재생목록, music 폴더 곡(자동완성)도 됨')
         .setRequired(true)
         .setAutocomplete(true),
     ),
@@ -18,13 +18,12 @@ module.exports = {
   async autocomplete(interaction) {
     const typed = interaction.options.getFocused();
     const hits = library.search(typed, 24);
+    // "유튜브에서 찾기" 항목은 넣지 않는다. 자동완성 목록은 치는 도중의 글자로 만들어져서,
+    // 그걸 고르면 덜 친 제목("아이유 좋")으로 찾아 엉뚱한 곡이 나왔다. 유튜브는 다 치고 Enter.
     const choices = hits.map((track) => ({
       name: `📁 ${track.folder ? `${track.folder}/` : ''}${track.title}`.slice(0, 100),
       value: track.id,
     }));
-    if (typed.trim() && !musicPlay.isUrl(typed)) {
-      choices.unshift({ name: `🔎 유튜브에서 찾기: ${typed}`.slice(0, 100), value: typed.slice(0, 100) });
-    }
     await interaction.respond(choices.slice(0, 25));
   },
 
