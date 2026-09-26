@@ -10,7 +10,7 @@ const {
   VoiceConnectionStatus,
   entersState,
   entersState: _entersState,
-} = require('@discordjs/voice');
+} = require('../voice');
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const { db } = require('../db');
 
@@ -38,6 +38,16 @@ const REJOIN_MAX_MS = 5 * 60_000;
 // 더 할 수 있는 일이 없고, 남겨두면 10분마다 오류 기록에 뜰 뿐이다.
 // 다시 초대받으면 그 서버에서 /음악설정 대기상주 로 다시 켜면 된다.
 const PAUSE_RECHECK_MS = 10 * 60_000;
+
+/**
+ * 음악(discord-player)이 이 서버의 음성 연결을 쥐고 있는가.
+ * 쥐고 있으면 대기 상주는 손대지 않는다 — 다시 들어가거나 채널을 옮기면 음악이 끊긴다.
+ * 음악이 끝나 연결을 놓으면 그때 감시자가 다시 붙인다.
+ * (music 은 이 파일을 부르지 않지만, 순서 문제를 피하려고 쓸 때 불러온다)
+ */
+function musicOwns(guildId) {
+  return Boolean(require('./music').getQueue(guildId));
+}
 
 /** guildId -> { fails, timer } */
 const retry = new Map();
@@ -144,6 +154,9 @@ async function connect(client, guildId, channelId) {
     return { ok: false, reason: `${channel.name} 에 들어갈 권한이 없습니다`, stuck: true };
   }
 
+  // 음악이 연결을 쓰고 있으면 음악에 맡긴다
+  if (musicOwns(guildId)) return { ok: true };
+
   // 이미 같은 채널에 붙어 있으면 그대로 둔다
   if (isConnected(guildId) && currentChannelId(guildId) === channelId) {
     return { ok: true };
@@ -177,6 +190,9 @@ function attachHandlers(client, connection, guildId) {
   connection._keeperAttached = true;
 
   connection.on(VoiceConnectionStatus.Disconnected, async () => {
+    // 음악이 이 연결을 넘겨받았으면 끊겼을 때 다시 붙는 것도 음악(discord-player)이 한다.
+    // 둘이 같이 손대면 한쪽이 연결을 부숴버린다.
+    if (musicOwns(guildId)) return;
     // 디스코드가 채널을 옮기는 중일 수도 있으니 잠깐 지켜본다.
     // 둘 중 하나로 넘어가면 스스로 회복한 것이므로 건드리지 않는다.
     try {
@@ -293,6 +309,7 @@ async function restoreAll(client) {
 
     for (const row of all()) {
       // 음악 재생 중이면 discord-player 가 연결을 쥐고 있으므로 건드리지 않는다
+      if (musicOwns(row.guild_id)) continue;
       if (isConnected(row.guild_id)) {
         if (currentChannelId(row.guild_id) !== row.channel_id) {
           // 다른 채널로 옮겨져 있으면 원래 채널로 돌려놓는다
