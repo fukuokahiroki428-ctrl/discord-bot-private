@@ -84,6 +84,8 @@ function overview(client) {
     ['ai-providers.json', 'AI 키', paths.AI_FILE],
     ['bot-admins.json', '봇 관리자', paths.ADMINS_FILE],
     ['command-access.json', '명령어 공개 범위', paths.ACCESS_FILE],
+    ['youtube_cookies.txt', '유튜브 로그인 쿠키 (선택)', path.join(paths.CONFIG_DIR, 'youtube_cookies.txt')],
+    ['niconico_cookies.txt', '니코동 로그인 쿠키 (선택)', path.join(paths.CONFIG_DIR, 'niconico_cookies.txt')],
   ].map(([name, what, file]) => ({ name, what, size: size(file) }));
 
   const dbSize = (size(paths.DB_FILE) ?? 0) + (size(`${paths.DB_FILE}-wal`) ?? 0);
