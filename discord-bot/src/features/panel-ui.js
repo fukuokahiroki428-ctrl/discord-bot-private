@@ -80,6 +80,62 @@ const PAGE = String.raw`<!doctype html>
   @media (max-width:600px) { #cList td.sw { text-align:left; } #cList tr { display:block; padding:6px 0; }
     #cList td { display:block; border:0; } }
 
+  /* 수동 조종 */
+  main.wide { max-width:1200px; }
+  .mc { display:grid; grid-template-columns:250px 1fr; gap:12px; height:calc(100vh - 240px); min-height:420px; }
+  .mc .side { background:#232428; border:1px solid #35373c; border-radius:8px; display:flex;
+              flex-direction:column; min-height:0; }
+  .mc .side .top { padding:10px; border-bottom:1px solid #35373c; }
+  .mc .chs { overflow-y:auto; flex:1; padding:6px; }
+  .mc .cat { color:#949ba4; font-size:11px; font-weight:700; margin:10px 6px 3px; text-transform:uppercase; }
+  .mc .ch { padding:5px 8px; border-radius:4px; cursor:pointer; color:#949ba4; white-space:nowrap;
+            overflow:hidden; text-overflow:ellipsis; }
+  .mc .ch:hover { background:#2e3035; color:#dbdee1; }
+  .mc .ch.sel { background:#404249; color:#fff; }
+  .mc .ch .ppl { font-size:11px; color:#80848e; padding-left:18px; white-space:normal; }
+  .mc .ch .jn { float:right; font-size:11px; color:#7a8cff; }
+  .mc .chat { background:#232428; border:1px solid #35373c; border-radius:8px; display:flex;
+              flex-direction:column; min-width:0; min-height:0; }
+  .mc .chat .head { padding:10px 14px; border-bottom:1px solid #35373c; }
+  .mc .chat .head b { color:#fff; }
+  #mList { flex:1; overflow-y:auto; padding:8px 0; }
+  .mm { display:flex; gap:10px; padding:5px 14px; position:relative; }
+  .mm:hover { background:#2a2c31; }
+  .mm img.av { width:36px; height:36px; border-radius:50%; flex:none; margin-top:2px; }
+  .mm .bd { min-width:0; flex:1; }
+  .mm .au { color:#f2f3f5; font-weight:600; }
+  .mm .au .tg { background:#5865f2; color:#fff; font-size:10px; border-radius:3px; padding:0 4px; margin-left:4px; font-weight:400; }
+  .mm .tm { color:#80848e; font-size:11px; margin-left:6px; font-weight:400; }
+  .mm .tx { white-space:pre-wrap; word-break:break-word; line-height:1.45; }
+  .mm .tx img.em { width:20px; height:20px; vertical-align:middle; }
+  .mm .rp { color:#949ba4; font-size:12px; margin-bottom:2px; }
+  .mm .eb { border-left:3px solid #5865f2; background:#1e1f22; padding:5px 9px; margin-top:4px;
+            border-radius:3px; font-size:12px; color:#b5bac1; }
+  .mm .fl img { max-width:320px; max-height:240px; border-radius:4px; margin-top:4px; display:block; }
+  .mm .rx { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+  .mm .rx span { background:#2b2d31; border:1px solid #3f4147; border-radius:8px; padding:1px 7px;
+                 font-size:12px; cursor:pointer; }
+  .mm .rx span.me { border-color:#5865f2; background:#373a6d; }
+  .mm .rx img { width:16px; height:16px; vertical-align:middle; }
+  .mm .tools { position:absolute; right:12px; top:-10px; display:none; background:#313338;
+               border:1px solid #3f4147; border-radius:6px; }
+  .mm:hover .tools { display:flex; }
+  .mm .tools button { background:none; border:0; color:#b5bac1; padding:4px 7px; cursor:pointer; font-size:12px; }
+  .mm .tools button:hover { color:#fff; background:#404249; }
+  .mm.sel { background:#3a3c43; }
+  .compose { border-top:1px solid #35373c; padding:10px 12px; }
+  .compose .bar { font-size:12px; color:#949ba4; margin-bottom:6px; display:none; }
+  .compose .bar.on { display:block; }
+  .compose textarea { min-height:44px; max-height:200px; }
+  .mc .empty { color:#949ba4; padding:30px; text-align:center; }
+  dialog { background:#313338; color:#dbdee1; border:1px solid #3f4147; border-radius:8px; padding:16px;
+           width:min(420px, 92vw); }
+  dialog::backdrop { background:#0008; }
+  .quick button { background:#1a1b1e; border:1px solid #3f4147; border-radius:4px; font-size:18px;
+                  padding:4px 7px; margin:3px; cursor:pointer; }
+  @media (max-width:760px) { .mc { grid-template-columns:1fr; height:auto; }
+    .mc .side { max-height:260px; } .mc .chat { height:70vh; } .mm { flex-wrap:wrap; } .mm .tools { display:flex; flex-wrap:wrap; position:static; flex-basis:100%; margin-left:46px; } }
+
   #log { background:#111214; border:1px solid #35373c; border-radius:6px; padding:10px;
          height:440px; overflow-y:auto; font-family:Consolas,"D2Coding",monospace; font-size:12px;
          line-height:1.55; white-space:pre-wrap; word-break:break-all; }
@@ -103,6 +159,7 @@ const PAGE = String.raw`<!doctype html>
   <button data-tab="ai">AI</button>
   <button data-tab="get">받기</button>
   <button data-tab="stats">통계</button>
+  <button data-tab="manual">수동 조종</button>
   <button data-tab="servers">서버</button>
   <button data-tab="commands">명령어</button>
   <button data-tab="log">로그</button>
@@ -258,6 +315,39 @@ const PAGE = String.raw`<!doctype html>
     <div id="stBody"></div>
   </section>
 
+  <section id="manual">
+    <div class="warn" style="margin:0 0 10px">봇 계정을 사람처럼 직접 씁니다. 여기서 한 일은 모두 <b>봇 이름</b>으로 나가고 로그에 남습니다.</div>
+    <div class="mc">
+      <div class="side">
+        <div class="top">
+          <select id="mGuild"></select>
+          <div class="row" style="margin-top:8px">
+            <input id="mUser" placeholder="DM: 이름 또는 사용자 ID" style="flex:1"
+              onkeydown="if(event.key==='Enter')findUser()">
+          </div>
+          <div id="mUsers"></div>
+          <div id="mVoice" class="dim" style="font-size:12px;margin-top:8px"></div>
+        </div>
+        <div class="chs" id="mChannels"><div class="empty">서버를 고르세요</div></div>
+      </div>
+      <div class="chat">
+        <div class="head" id="mHead"><span class="dim">채널을 고르세요</span></div>
+        <div id="mList"></div>
+        <div class="compose">
+          <div class="bar" id="mBar"></div>
+          <textarea id="mText" placeholder="메시지 보내기 (Enter 보내기 · Shift+Enter 줄바꿈)" disabled></textarea>
+          <div class="row" style="margin-top:6px">
+            <input type="file" id="mFiles" multiple style="flex:1;width:auto">
+            <label style="margin:0"><input type="checkbox" id="mAll" style="width:auto"> @everyone·역할 멘션 허용</label>
+            <button class="act" style="margin:0" onclick="mSend()">보내기</button>
+          </div>
+          <div class="msg" id="mMsg"></div>
+        </div>
+      </div>
+    </div>
+    <dialog id="mDlg"></dialog>
+  </section>
+
   <section id="servers">
     <h2>서버</h2>
     <div class="card">
@@ -341,6 +431,9 @@ document.querySelectorAll('nav button').forEach((b) => {
     $(b.dataset.tab).classList.add('on');
     if (b.dataset.tab === 'log') loadLog();
     if (b.dataset.tab === 'commands') loadCommands();
+    // 수동 조종은 채팅 화면이라 넓게 쓴다
+    document.querySelector('main').classList.toggle('wide', b.dataset.tab === 'manual');
+    if (b.dataset.tab === 'manual' && !MC.guild && $('mGuild').value) mLoadChannels();
   };
 });
 
@@ -426,7 +519,7 @@ function drawMusic() {
     : '<div class="card"><span class="dim">지금 음악을 트는 서버가 없습니다.</span></div>';
 
   // 음질은 재생 중이 아니어도 바꿀 수 있으므로 서버를 골라서 정한다
-  for (const id of ['qGuild', 'nGuild', 'stGuild']) {
+  for (const id of ['qGuild', 'nGuild', 'stGuild', 'mGuild']) {
     const sel = $(id);
     if (sel.options.length !== S.guilds.length) {
       sel.innerHTML = S.guilds.map((g) =>
@@ -435,6 +528,7 @@ function drawMusic() {
         sel.onchange = loadGuildBits;
         loadGuildBits();
       }
+      if (id === 'mGuild') sel.onchange = () => { MC.channel = null; mLoadChannels(); };
     }
   }
 }
@@ -740,6 +834,311 @@ async function setAllCommands(mode) {
     setTimeout(loadCommands, 4000);
   } catch (e) { say('cMsg', e.message, false); }
 }
+
+// ── 수동 조종 ─────────────────────────────────────────────
+// 서버·채널을 고르면 메시지를 4초마다 새로 읽는다 (이 탭을 보고 있을 때만).
+const MC = { guild: null, channel: null, msgs: [], more: false, reply: null, info: null, lastTyping: 0, sig: '' };
+const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🎉', '👀', '✅', '❌', '🔥'];
+
+function mSay(text, good) { say('mMsg', text, good); }
+
+function mTime(ms) {
+  const d = new Date(ms), now = new Date();
+  const hm = d.toLocaleTimeString('ko', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === now.toDateString() ? hm : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm;
+}
+
+async function mLoadChannels() {
+  const id = $('mGuild').value;
+  if (!id) return;
+  try {
+    MC.info = await api('manual/channels/' + id);
+    MC.guild = id;
+    mDrawChannels();
+  } catch (e) { $('mChannels').innerHTML = '<div class="empty no">' + esc(e.message) + '</div>'; }
+}
+
+function mDrawChannels() {
+  const g = MC.info;
+  if (!g) return;
+  let cat = null;
+  const out = [];
+  for (const c of g.channels) {
+    if (c.category !== cat) { cat = c.category; if (cat) out.push('<div class="cat">' + esc(cat) + '</div>'); }
+    const icon = c.kind === 'voice' ? '🔊 ' : c.kind === 'thread' ? '🧵 ' : '# ';
+    const here = g.voice && g.voice.id === c.id;
+    out.push('<div class="ch' + (MC.channel === c.id ? ' sel' : '') + '" onclick="mOpen(\'' + c.id + '\')">' +
+      (c.kind === 'voice' && c.canJoin
+        ? '<span class="jn" onclick="event.stopPropagation();' + (here ? 'mVoiceLeave()' : 'mVoiceJoin(\'' + c.id + '\')') + '">' + (here ? '나가기' : '들어가기') + '</span>'
+        : '') +
+      icon + esc(c.name) + (here ? ' <span class="ok">●</span>' : '') +
+      (c.people && c.people.length ? '<div class="ppl">' + c.people.map(esc).join(', ') + '</div>' : '') + '</div>');
+  }
+  $('mChannels').innerHTML = out.join('') || '<div class="empty">봇이 볼 수 있는 채널이 없습니다</div>';
+  $('mVoice').innerHTML = g.voice
+    ? '음성: <span class="ok">' + esc(g.voice.name) + '</span>' + (g.stay ? ' (대기 상주)' : '') +
+      ' <a href="#" onclick="mVoiceLeave();return false">나가기</a>'
+    : '음성: 안 들어가 있음 — 🔊 채널의 <b>들어가기</b>';
+}
+
+async function mOpen(channelId) {
+  MC.channel = channelId;
+  MC.msgs = [];
+  MC.sig = '';
+  MC.reply = null;
+  mBar();
+  $('mList').innerHTML = '<div class="empty">불러오는 중...</div>';
+  mDrawChannels();
+  await mPoll(true);
+}
+
+async function mPoll(first) {
+  if (!MC.channel) return;
+  const id = MC.channel;
+  try {
+    const r = await api('manual/messages/' + id);
+    if (MC.channel !== id) return; // 그새 다른 채널로 옮겼다
+    const c = r.channel;
+    $('mHead').innerHTML = '<b>' + (c.dm ? '@ ' : '# ') + esc(c.name) + '</b>' +
+      (c.topic ? ' <span class="dim">— ' + esc(c.topic.slice(0, 120)) + '</span>' : '') +
+      (!c.canSend ? ' <span class="no">(봇이 쓸 수 없는 채널)</span>' : '');
+    $('mText').disabled = !c.canSend;
+    MC.canManage = c.canManage;
+    // 위로 더 불러온 옛 메시지는 두고, 최근 것만 바꿔 끼운다
+    const oldest = r.messages.length ? r.messages[0].at : 0;
+    const keep = first ? [] : MC.msgs.filter((m) => m.at < oldest);
+    MC.msgs = keep.concat(r.messages);
+    if (first) MC.more = r.more;
+    mDraw(first);
+  } catch (e) {
+    if (first) $('mList').innerHTML = '<div class="empty no">' + esc(e.message) + '</div>';
+  }
+}
+
+async function mOlder() {
+  if (!MC.msgs.length) return;
+  const id = MC.channel;
+  try {
+    const r = await api('manual/messages/' + id + '/' + MC.msgs[0].id);
+    if (MC.channel !== id) return;
+    const box = $('mList'), from = box.scrollHeight - box.scrollTop;
+    MC.msgs = r.messages.concat(MC.msgs);
+    MC.more = r.more;
+    MC.sig = '';
+    mDraw(false);
+    box.scrollTop = box.scrollHeight - from;
+  } catch (e) { mSay(e.message, false); }
+}
+
+function mFormat(t) {
+  // 주소는 눌러서 열 수 있게, 서버 이모지 <:이름:ID> 는 그림으로.
+  // 주소를 먼저 떼어 두어야 이모지 그림 주소가 다시 링크로 바뀌지 않는다.
+  return String(t ?? '').split(/(https?:\/\/[^\s<>"]+)/g).map((part, i) => i % 2
+    ? '<a href="' + esc(part) + '" target="_blank" rel="noreferrer">' + esc(part) + '</a>'
+    : esc(part).replace(/&lt;(a?):(\w+):(\d+)&gt;/g, (_, a, n, id) =>
+        '<img class="em" title=":' + n + ':" src="https://cdn.discordapp.com/emojis/' + id + (a ? '.gif' : '.png') + '?size=40">'),
+  ).join('');
+}
+
+function mDraw(forceBottom) {
+  const sig = JSON.stringify(MC.msgs) + MC.more + (MC.reply || '');
+  if (sig === MC.sig) return;
+  MC.sig = sig;
+  const box = $('mList');
+  // 글을 고치는 중이면 다시 그리지 않는다 (쓰던 것이 날아간다)
+  if (box.querySelector('textarea')) return;
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 60;
+  const b = (m, act, label) => '<button onclick="mDo(\'' + act + '\',\'' + m.id + '\')">' + label + '</button>';
+  box.innerHTML = (MC.more ? '<div style="text-align:center"><button class="act sub" onclick="mOlder()">이전 메시지 더 보기</button></div>' : '') +
+    (MC.msgs.length ? '' : '<div class="empty">메시지가 없습니다</div>') +
+    MC.msgs.map((m) =>
+      '<div class="mm' + (MC.reply === m.id ? ' sel' : '') + '" id="mm_' + m.id + '">' +
+      '<img class="av" src="' + esc(m.avatar) + '" alt="">' +
+      '<div class="bd">' +
+        (m.reply ? '<div class="rp">↪ ' + esc(m.reply.author) + ': ' + esc(m.reply.text) + '</div>' : '') +
+        '<div class="au">' + esc(m.author) + (m.bot ? '<span class="tg">' + (m.mine ? '나 (봇)' : '봇') + '</span>' : '') +
+          '<span class="tm">' + mTime(m.at) + (m.edited ? ' (수정됨)' : '') + (m.pinned ? ' 📌' : '') + '</span></div>' +
+        '<div class="tx" id="mt_' + m.id + '">' + mFormat(m.text) + '</div>' +
+        m.embeds.map((e) => '<div class="eb">' + esc(e) + '</div>').join('') +
+        (m.stickers.length ? '<div class="dim">[스티커: ' + m.stickers.map(esc).join(', ') + ']</div>' : '') +
+        m.files.map((f) => '<div class="fl">' + (f.image
+          ? '<a href="' + esc(f.url) + '" target="_blank"><img src="' + esc(f.url) + '" alt="' + esc(f.name) + '"></a>'
+          : '📎 <a href="' + esc(f.url) + '" target="_blank">' + esc(f.name) + '</a>') + '</div>').join('') +
+        (m.thread ? '<div class="dim" style="font-size:12px;cursor:pointer" onclick="mOpen(\'' + m.thread.id + '\')">🧵 ' + esc(m.thread.name) + ' — 열기</div>' : '') +
+        (m.reactions.length ? '<div class="rx">' + m.reactions.map((r) =>
+          '<span class="' + (r.me ? 'me' : '') + '" title="' + (r.me ? '누르면 봇 반응 빼기' : '누르면 봇도 달기') + '" ' +
+          'onclick="mReact(\'' + m.id + '\',\'' + esc(r.key).replace(/'/g, "\\'") + '\',' + r.me + ')">' +
+          (r.image ? '<img src="' + esc(r.image) + '">' : esc(r.emoji)) + ' ' + r.count + '</span>').join('') + '</div>' : '') +
+      '</div>' +
+      '<div class="tools">' +
+        b(m, 'reply', '답장') + b(m, 'react', '반응') +
+        (m.mine ? b(m, 'edit', '수정') : '') +
+        (m.mine || MC.canManage ? b(m, 'delete', '삭제') : '') +
+        (MC.canManage ? b(m, 'pin', m.pinned ? '고정 해제' : '고정') : '') +
+        (m.thread ? '' : b(m, 'thread', '스레드')) + b(m, 'forward', '전달') +
+      '</div></div>').join('');
+  if (forceBottom || atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function mFind(id) { return MC.msgs.find((m) => m.id === id); }
+
+function mBar() {
+  const m = MC.reply && mFind(MC.reply);
+  $('mBar').className = 'bar' + (m ? ' on' : '');
+  $('mBar').innerHTML = m ? '↪ <b>' + esc(m.author) + '</b> 에게 답장 — ' + esc(m.text.slice(0, 60)) +
+    ' <a href="#" onclick="MC.reply=null;mBar();MC.sig=\'\';mDraw();return false">취소</a>' : '';
+}
+
+async function mAct(body, after) {
+  try {
+    const r = await api('manual/act', Object.assign({ channelId: MC.channel }, body));
+    mSay(r.done, true);
+    if (after) after();
+    MC.sig = '';
+    await mPoll(false);
+  } catch (e) { mSay(e.message, false); }
+}
+
+function mDialog(html) {
+  const d = $('mDlg');
+  d.innerHTML = html;
+  d.showModal();
+  const first = d.querySelector('input,select,textarea');
+  if (first) first.focus();
+}
+function mClose() { $('mDlg').close(); }
+
+function mDo(action, id) {
+  const m = mFind(id);
+  if (!m) return;
+  if (action === 'reply') {
+    MC.reply = id; mBar(); MC.sig = ''; mDraw(); $('mText').focus();
+  } else if (action === 'react') {
+    mDialog('<b>반응 달기</b><div class="quick" style="margin:10px 0">' +
+      QUICK.map((q) => '<button onclick="mClose();mReact(\'' + id + '\',\'' + q + '\',false)">' + q + '</button>').join('') +
+      '</div><label>다른 이모지 (😀 또는 :서버이모지이름:)</label><input id="dEmoji" onkeydown="if(event.key===\'Enter\')this.nextElementSibling.click()">' +
+      '<button class="act" onclick="const v=$(\'dEmoji\').value;mClose();mReact(\'' + id + '\',v,false)">달기</button>' +
+      '<button class="act sub" onclick="mClose()">닫기</button>');
+  } else if (action === 'edit') {
+    const el = $('mt_' + id);
+    // 화면 글은 멘션을 이름으로 바꾼 것이라, 고칠 때는 원래 글(raw)을 쓴다 (안 그러면 멘션이 풀린다)
+    el.innerHTML = '<textarea id="me_' + id + '">' + esc(m.raw) + '</textarea>' +
+      '<button class="act" onclick="mSaveEdit(\'' + id + '\')">저장</button>' +
+      '<button class="act sub" onclick="MC.sig=\'\';this.parentNode.innerHTML=\'\';mDraw()">취소</button>';
+    $('me_' + id).focus();
+  } else if (action === 'delete') {
+    if (confirm((m.mine ? '봇의 메시지' : m.author + ' 님의 메시지') + '를 지울까요?')) mAct({ action: 'delete', messageId: id });
+  } else if (action === 'pin') {
+    mAct({ action: 'pin', messageId: id });
+  } else if (action === 'thread') {
+    mDialog('<b>스레드 만들기</b><label>이름 (비우면 메시지 앞부분)</label><input id="dThread" maxlength="100">' +
+      '<button class="act" onclick="const v=$(\'dThread\').value;mClose();mAct({action:\'thread\',messageId:\'' + id + '\',content:v})">만들기</button>' +
+      '<button class="act sub" onclick="mClose()">닫기</button>');
+  } else if (action === 'forward') {
+    const chs = (MC.info ? MC.info.channels : []).filter((c) => c.canSend);
+    mDialog('<b>다른 채널로 전달</b><label>' + esc(MC.info ? MC.info.guild.name : '') + ' 의 채널</label><select id="dFwd">' +
+      chs.map((c) => '<option value="' + c.id + '">' + (c.kind === 'voice' ? '🔊 ' : '# ') + esc(c.name) + '</option>').join('') + '</select>' +
+      '<button class="act" onclick="const v=$(\'dFwd\').value;mClose();mAct({action:\'forward\',messageId:\'' + id + '\',targetId:v})">전달</button>' +
+      '<button class="act sub" onclick="mClose()">닫기</button>');
+  }
+}
+
+function mSaveEdit(id) {
+  const v = $('me_' + id).value;
+  $('mt_' + id).innerHTML = mFormat(v);
+  mAct({ action: 'edit', messageId: id, content: v });
+}
+
+function mReact(id, emoji, remove) {
+  if (!String(emoji || '').trim()) return;
+  mAct({ action: remove ? 'unreact' : 'react', messageId: id, emoji });
+}
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve({ name: file.name, data: String(fr.result).split(',')[1] || '' });
+    fr.onerror = () => reject(new Error(file.name + ' 을(를) 읽지 못했습니다.'));
+    fr.readAsDataURL(file);
+  });
+}
+
+async function mSend() {
+  if (!MC.channel) return mSay('채널을 먼저 고르세요.', false);
+  const text = $('mText').value;
+  const list = [...$('mFiles').files];
+  if (!text.trim() && !list.length) return;
+  const total = list.reduce((a, f) => a + f.size, 0);
+  if (list.some((f) => f.size > 10 * 1024 * 1024)) return mSay('파일 하나가 10MB 를 넘습니다.', false);
+  if (total > 25 * 1024 * 1024) return mSay('파일을 합쳐 25MB 까지 보낼 수 있습니다.', false);
+  try {
+    const files = await Promise.all(list.map(readFile));
+    await mAct({ action: 'send', content: text, files, replyTo: MC.reply, allowAll: $('mAll').checked }, () => {
+      $('mText').value = '';
+      $('mFiles').value = '';
+      MC.reply = null;
+      mBar();
+    });
+    const box = $('mList');
+    box.scrollTop = box.scrollHeight;
+  } catch (e) { mSay(e.message, false); }
+}
+
+$('mText').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); mSend(); return; }
+  // 글을 쓰는 동안 디스코드에 "봇이 입력 중..." 을 띄운다 (8초에 한 번)
+  if (MC.channel && Date.now() - MC.lastTyping > 8000) {
+    MC.lastTyping = Date.now();
+    api('manual/act', { action: 'typing', channelId: MC.channel }).catch(() => {});
+  }
+});
+
+async function findUser() {
+  const q = $('mUser').value.trim();
+  if (!q) return;
+  try {
+    const r = await api('manual/users', { query: q, guildId: $('mGuild').value });
+    $('mUsers').innerHTML = r.users.length ? r.users.map((u) =>
+      '<div class="ch" onclick="mOpenDm(\'' + u.id + '\')"><img src="' + esc(u.avatar) + '" style="width:18px;height:18px;border-radius:50%;vertical-align:middle"> ' +
+      esc(u.name) + ' <span class="dim">' + esc(u.tag) + (u.bot ? ' · 봇' : '') + '</span></div>').join('')
+      : '<div class="dim" style="font-size:12px;margin-top:6px">찾지 못했습니다</div>';
+  } catch (e) { mSay(e.message, false); }
+}
+
+async function mOpenDm(userId) {
+  try {
+    const r = await api('manual/dm', { userId });
+    $('mUsers').innerHTML = '';
+    $('mUser').value = '';
+    await mOpen(r.channelId);
+  } catch (e) { mSay(e.message, false); }
+}
+
+async function mVoiceJoin(channelId) {
+  try {
+    mSay('들어가는 중...', true);
+    const r = await api('manual/act', { action: 'voiceJoin', guildId: MC.guild, channelId });
+    mSay(r.done, true);
+  } catch (e) { mSay(e.message, false); }
+  mLoadChannels();
+}
+
+async function mVoiceLeave() {
+  try {
+    const r = await api('manual/act', { action: 'voiceLeave', guildId: MC.guild });
+    mSay(r.done, true);
+  } catch (e) { mSay(e.message, false); }
+  mLoadChannels();
+}
+
+// 이 탭을 보고 있을 때만 새로 읽는다
+setInterval(() => {
+  if (!$('manual').classList.contains('on') || document.visibilityState !== 'visible') return;
+  mPoll(false);
+}, 4000);
+setInterval(() => {
+  if ($('manual').classList.contains('on') && document.visibilityState === 'visible' && MC.guild) mLoadChannels();
+}, 15000);
 
 setInterval(() => { refresh().catch(() => {}); }, 5000);
 setInterval(() => { if ($('logAuto').checked && $('log').classList.contains('on')) loadLog(); }, 3000);
