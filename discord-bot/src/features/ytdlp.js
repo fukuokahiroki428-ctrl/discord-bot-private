@@ -37,12 +37,15 @@ function canTry(text) {
   return /^https?:\/\//i.test(value);
 }
 
-function tool(label) {
-  return tools.probeAll().find((t) => t.label === label);
+// 도구 경로만 필요하다. 예전에는 여기서 tools.probeAll() 로 도구 다섯 개를 전부 실행해 봤는데,
+// 받기 한 번에 봇이 몇 초씩 멈춰서 그동안 나오던 음악이 끊겼다. 파일이 있는지만 본다.
+function tool(name) {
+  const found = tools.resolve(name);
+  return found ? { ok: true, path: found } : null;
 }
 
 function ytdlpPath() {
-  const found = tool('yt-dlp');
+  const found = tool('ytdlp');
   if (!found?.ok) throw new Error('yt-dlp 를 찾을 수 없습니다. [봇 관리] 7번(도구 갱신)을 해보세요.');
   return found.path;
 }
@@ -59,7 +62,7 @@ function baseArgs() {
   // (--print 결과는 stdout 으로, 경고는 stderr 로 가므로 섞이지 않는다)
   const args = ['--no-playlist', '--no-progress'];
 
-  const deno = tool('Deno');
+  const deno = tool('deno');
   if (deno?.ok) {
     args.push('--js-runtimes', `deno:${deno.path}`);
   } else if (process.execPath && fs.existsSync(process.execPath)) {

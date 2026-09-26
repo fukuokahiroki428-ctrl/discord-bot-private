@@ -70,9 +70,42 @@ function setEncoderBitrate(queue) {
   }
 }
 
+/**
+ * 음악이 도는 동안 봇이 멈추는지 지켜본다.
+ *
+ * 디스코드에는 0.02초마다 소리 조각을 보내야 한다. 봇이 그보다 오래 멈추면 조각이 늦거나
+ * 빠져서 소리가 끊기고, 빈 곳을 디스코드가 메우느라 먹먹해지고, 밀린 조각이 몰려 지직거린다.
+ * 코드 어딘가가 봇을 멈추게 하면(동기식 파일·프로그램 호출 등) 여기서 로그로 드러난다.
+ */
+const STALL_WARN_MS = 200;
+const STALL_REPORT_MS = 30_000;
+const STALL_TICK_MS = 50;
+
+// perf_hooks 의 monitorEventLoopDelay 는 한 번에 오래 멈춘 것을 제대로 잡지 못했다
+// (1.2초를 멈춰도 10ms 로 나왔다). 그래서 짧은 타이머가 제때 도는지를 직접 잰다.
+function watchStalls() {
+  let last = Date.now();
+  let worst = 0;
+  let reportAt = last + STALL_REPORT_MS;
+  const timer = setInterval(() => {
+    const now = Date.now();
+    worst = Math.max(worst, now - last - STALL_TICK_MS);
+    last = now;
+    if (now < reportAt) return;
+    const playing = player?.nodes.cache.some((q) => q.isPlaying());
+    if (playing && worst >= STALL_WARN_MS) {
+      console.warn(`[음악] 최근 30초 사이 봇이 ${worst}ms 동안 멈췄습니다 — 이때 소리가 끊겼을 수 있습니다`);
+    }
+    worst = 0;
+    reportAt = now + STALL_REPORT_MS;
+  }, STALL_TICK_MS);
+  timer.unref();
+}
+
 /** 봇 시작 시 한 번 호출한다. */
 async function setup(client) {
   player = new Player(client);
+  watchStalls();
 
   // 유튜브를 비롯한 링크는 yt-dlp 로 받아서 로컬 파일로 재생한다 (features/ytdlp.js).
   // discord-player 의 유튜브 추출기를 쓰지 않는 이유는, 받아두면 네트워크가 잠깐

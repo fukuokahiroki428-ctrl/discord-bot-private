@@ -3,7 +3,7 @@
 // (Predormition 의 "app-internal path prioritization" 방식을 가져옴)
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 
 const BOT_ROOT = path.join(__dirname, '..');
 const WORKSPACE = path.join(BOT_ROOT, '..');
@@ -117,9 +117,73 @@ function probe(name) {
   }
 }
 
-/** 전부 확인한다. */
+/**
+ * 전부 확인한다.
+ *
+ * 주의: 도구를 하나씩 실제로 실행하고 끝날 때까지 기다린다(execFileSync). 그동안 봇 전체가
+ * 멈추므로 음악도 끊긴다. 윈도우의 yt-dlp.exe 는 켤 때마다 자기 압축을 풀어서 1~3초씩 걸린다.
+ * 봇이 켜질 때처럼 소리가 안 나갈 때만 쓰고, 평소에는 cachedProbes() 를 쓴다.
+ */
 function probeAll() {
-  return Object.keys(TOOLS).map(probe);
+  const list = Object.keys(TOOLS).map(probe);
+  probeCache = { at: Date.now(), list };
+  return list;
+}
+
+// ── 멈추지 않는 확인 ─────────────────────────────────────────
+// 제어판은 5초마다 상태를 새로 그리는데, 예전에는 그때마다 probeAll() 을 불러
+// 5초마다 1~3초씩 봇이 멈췄다 (음악이 끊기고 먹먹해지고 지직거렸다).
+const PROBE_TTL_MS = 10 * 60_000;
+let probeCache = { at: 0, list: null };
+let probing = null;
+
+function probeAsync(name) {
+  const tool = TOOLS[name];
+  const found = resolve(name);
+  if (!found) {
+    return Promise.resolve({ name, label: tool.label, ok: false, required: tool.required, reason: '파일 없음', hint: tool.hint });
+  }
+  return new Promise((done) => {
+    execFile(found, tool.versionArgs, { encoding: 'utf8', timeout: 15_000, windowsHide: true }, (err, stdout) => {
+      if (err) {
+        return done({
+          name,
+          label: tool.label,
+          ok: false,
+          required: tool.required,
+          path: found,
+          reason: `실행 실패 (${String(err.message).split('\n')[0].slice(0, 80)})`,
+          hint: tool.hint,
+        });
+      }
+      const version = String(stdout).split('\n')[0].trim().slice(0, 80);
+      return done({ name, label: tool.label, ok: true, required: tool.required, path: found, version });
+    });
+  });
+}
+
+/** 봇을 멈추지 않고 전부 확인한다. 여러 곳에서 동시에 불러도 한 번만 돈다. */
+function refreshProbes() {
+  if (!probing) {
+    probing = Promise.all(Object.keys(TOOLS).map(probeAsync))
+      .then((list) => {
+        probeCache = { at: Date.now(), list };
+        return list;
+      })
+      .finally(() => {
+        probing = null;
+      });
+  }
+  return probing;
+}
+
+/**
+ * 마지막으로 확인한 결과를 곧바로 돌려준다. 오래됐으면 뒤에서 조용히 다시 확인한다.
+ * 아직 한 번도 확인하지 않았으면 빈 목록 (다음 호출부터 채워진다).
+ */
+function cachedProbes() {
+  if (Date.now() - probeCache.at > PROBE_TTL_MS) refreshProbes().catch(() => {});
+  return probeCache.list ?? [];
 }
 
 /**
@@ -175,6 +239,8 @@ module.exports = {
   prependToPath,
   probe,
   probeAll,
+  refreshProbes,
+  cachedProbes,
   updateYtDlp,
   ytDlpAgeDays,
   TOOLS,
