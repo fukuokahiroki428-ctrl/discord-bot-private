@@ -11,6 +11,7 @@ const {
 const botadmin = require('../features/botadmin');
 const ai = require('../features/ai');
 const tools = require('../tools');
+const keeper = require('../features/voice-keeper');
 
 // 봇 관리.bat 가 봇의 출력을 여기로 받아 적는다 (scripts\bot-control.ps1 의 $LogDir)
 const LOG_DIR = path.join(__dirname, '..', '..', 'logs');
@@ -122,6 +123,15 @@ async function statusReport(client) {
     `yt-dlp: ${ytdlp}${age !== null ? ` (${age}일 전 버전${age > 30 ? ' — 봇 관리 7번으로 갱신 권장' : ''})` : ''}`,
     `ffmpeg: ${ffmpeg}`,
     `Opus 인코더: ${opusEncoder()}`,
+    '',
+    '== 대기 상주 ==',
+    ...(keeper.all().length
+      ? keeper.all().map((row) => {
+          const guild = client.guilds.cache.get(row.guild_id);
+          const s = keeper.status(client, row.guild_id);
+          return `- ${guild?.name ?? row.guild_id}: ${s.channelName} — ${keeper.describe(s)}`;
+        })
+      : ['(없음)']),
     '',
     '== AI ==',
   ];

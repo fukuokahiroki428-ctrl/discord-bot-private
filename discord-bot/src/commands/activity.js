@@ -8,6 +8,7 @@ const {
   ButtonStyle,
   MessageFlags,
 } = require('discord.js');
+const keeper = require('../features/voice-keeper');
 
 // 디스코드 공식 임베드 액티비티.
 // 봇이 영상을 직접 송출하는 게 아니라, 음성 채널에서 액티비티를 열어주는 방식이다.
@@ -42,7 +43,8 @@ module.exports = {
     ),
 
   async execute(interaction) {
-    const voiceChannel = interaction.member.voice?.channel;
+    // 내가 음성 채널에 없어도, 봇이 대기 상주 중이면 그 채널에 연다
+    const voiceChannel = interaction.member.voice?.channel ?? keeper.stayChannel(interaction.guild);
     if (!voiceChannel) {
       return interaction.reply({
         content: '먼저 음성 채널에 들어가주세요. 액티비티는 음성 채널 안에서만 열립니다.',

@@ -41,7 +41,8 @@ module.exports = {
   },
 
   async execute(interaction) {
-    const voiceChannel = interaction.member.voice?.channel;
+    // 내가 음성 채널에 없어도, 봇이 대기 상주 중이면 그 채널에서 튼다
+    const voiceChannel = interaction.member.voice?.channel ?? keeper.stayChannel(interaction.guild);
     if (!voiceChannel) {
       return interaction.reply({
         content: '먼저 음성 채널에 들어가주세요.',

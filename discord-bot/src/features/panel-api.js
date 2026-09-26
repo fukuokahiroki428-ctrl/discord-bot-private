@@ -18,6 +18,7 @@ const serverlog = require('./serverlog');
 const stats = require('./stats');
 const tools = require('../tools');
 const access = require('../command-access');
+const keeper = require('./voice-keeper');
 const { getConfig } = require('../db');
 const { nameOf } = require('../names');
 
@@ -315,6 +316,10 @@ function guildSettings(client, guildId) {
     members: guild.memberCount,
     nickname: guild.members.me.nickname ?? '',
     voice: queueInfo(guild.id),
+    stay: (() => {
+      const s = keeper.status(client, guild.id);
+      return s.enabled ? { channel: s.channelName, state: keeper.describe(s) } : null;
+    })(),
     // 앱 알림을 어디로 보낼지 고를 수 있게 글 채널 목록을 준다
     textChannels: [...guild.channels.cache.values()]
       .filter((c) => c.isTextBased() && !c.isVoiceBased())
