@@ -52,6 +52,11 @@ const MOVES = [
   [path.join(BOT_DIR, 'data', 'bot.db-wal'), path.join(DB_DIR, 'bot.db-wal')],
   [path.join(BOT_DIR, 'data', 'bot.db-shm'), path.join(DB_DIR, 'bot.db-shm')],
   [path.join(BOT_DIR, 'logs', 'panel-url.txt'), P.PANEL_URL_FILE],
+  // Hanishiki 처럼 프로그램 옆에 둔 쿠키 파일도 가져온다
+  [path.join(BOT_DIR, 'youtube_cookies.txt'), path.join(CONFIG_DIR, 'youtube_cookies.txt')],
+  [path.join(ROOT, 'youtube_cookies.txt'), path.join(CONFIG_DIR, 'youtube_cookies.txt')],
+  [path.join(BOT_DIR, 'niconico_cookies.txt'), path.join(CONFIG_DIR, 'niconico_cookies.txt')],
+  [path.join(ROOT, 'niconico_cookies.txt'), path.join(CONFIG_DIR, 'niconico_cookies.txt')],
 ];
 
 function move(from, to) {
@@ -103,6 +108,7 @@ function writeGuide() {
     '설정\\ai-providers.json     AI 키 (Groq·Gemini 등)',
     '설정\\bot-admins.json       봇 관리자 목록',
     '설정\\command-access.json   명령어 공개 범위 (제어판 명령어 탭)',
+    '설정\\youtube_cookies.txt   (넣으면) 유튜브 로그인 쿠키 — 부계정으로만. 남에게 주지 마세요',
     '기록\\bot.db                서버 기록 (레벨·출석·지갑·경고·낚시 …)',
     '로그\\                      봇 실행 기록',
     '백업\\                      서버 기록 자동 백업 (하루 한 번)',

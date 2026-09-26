@@ -121,6 +121,13 @@ async function statusReport(client) {
     `yt-dlp: ${ytdlp}${age !== null ? ` (${age}일 전 버전${age > 30 ? ' — 봇 관리 7번으로 갱신 권장' : ''})` : ''}`,
     `ffmpeg: ${ffmpeg}`,
     `Opus 인코더: ${opusEncoder()}`,
+    ...require('../features/ytdlp').cookieStatus().map((c) =>
+      c.mode === 'file'
+        ? `${c.site} 쿠키: ${c.ok ? `파일 사용 (${c.count}개${c.login ? ', 로그인됨' : ', 로그인 쿠키 없음!'})` : `파일이 이상함 — ${c.why}`}`
+        : c.mode === 'browser'
+          ? `${c.site} 쿠키: 브라우저(${c.browser})에서 읽음`
+          : `${c.site} 쿠키: 안 씀`,
+    ),
     '',
     '== 대기 상주 ==',
     ...(keeper.all().length
