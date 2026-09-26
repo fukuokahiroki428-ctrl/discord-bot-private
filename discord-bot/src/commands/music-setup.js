@@ -62,6 +62,14 @@ module.exports = {
 
       await interaction.deferReply();
       keeper.enable(guildId, channel.id, interaction.user.id);
+
+      // 지금 음악이 나오고 있으면, 곡이 끝나거나 사람이 없어도 나가지 않게 바로 바꿔 둔다.
+      // (안 그러면 곡이 끝날 때 한 번 나갔다가 1분 뒤 다시 들어온다)
+      const queue = music.getQueue(guildId);
+      if (queue) {
+        queue.options.leaveOnEnd = false;
+        queue.options.leaveOnEmpty = false;
+      }
       const result = await keeper.connect(interaction.client, guildId, channel.id);
 
       if (!result.ok) {
@@ -121,11 +129,11 @@ module.exports = {
     }
 
     // 확인
-    const stay = keeper.get(guildId);
+    const stay = keeper.status(interaction.client, guildId);
     return interaction.reply({
       content: [
         `음질: ${music.qualityMode(guildId) === 'pure' ? '최고 음질 (볼륨 조절 불가)' : '보통'}`,
-        stay ? `대기 상주: <#${stay.channel_id}>` : '대기 상주: 꺼짐',
+        stay.enabled ? `대기 상주: <#${stay.channelId}> — ${keeper.describe(stay)}` : '대기 상주: 꺼짐',
       ].join('\n'),
       flags: MessageFlags.Ephemeral,
     });

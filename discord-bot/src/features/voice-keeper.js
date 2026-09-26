@@ -49,6 +49,27 @@ function musicOwns(guildId) {
   return Boolean(require('./music').getQueue(guildId));
 }
 
+/** 읽어주기가 연결을 쓰고 있는가. 쓰는 동안 채널을 되돌리면 읽던 것이 끊긴다. */
+function ttsOwns(guildId) {
+  return Boolean(require('./tts').session(guildId));
+}
+
+/** 음악이나 읽어주기가 연결을 쓰고 있으면 대기 상주는 손대지 않는다 */
+function busy(guildId) {
+  return musicOwns(guildId) || ttsOwns(guildId);
+}
+
+/**
+ * 이 서버에서 봇이 상주하는 음성 채널 (없거나 지워졌으면 null).
+ * 다른 기능이 "사용자가 음성 채널에 없을 때 어디서 할지" 를 정할 때 쓴다.
+ */
+function stayChannel(guild) {
+  const stay = get(guild.id);
+  if (!stay) return null;
+  const channel = guild.channels.cache.get(stay.channel_id);
+  return channel?.isVoiceBased() ? channel : null;
+}
+
 /** guildId -> { fails, timer } */
 const retry = new Map();
 /** guildId -> { reason, since, lastTry } — 위 사정으로 멈춰둔 것 */
@@ -154,8 +175,8 @@ async function connect(client, guildId, channelId) {
     return { ok: false, reason: `${channel.name} 에 들어갈 권한이 없습니다`, stuck: true };
   }
 
-  // 음악이 연결을 쓰고 있으면 음악에 맡긴다
-  if (musicOwns(guildId)) return { ok: true };
+  // 음악이나 읽어주기가 연결을 쓰고 있으면 그쪽에 맡긴다
+  if (busy(guildId)) return { ok: true };
 
   // 이미 같은 채널에 붙어 있으면 그대로 둔다
   if (isConnected(guildId) && currentChannelId(guildId) === channelId) {
@@ -192,7 +213,7 @@ function attachHandlers(client, connection, guildId) {
   connection.on(VoiceConnectionStatus.Disconnected, async () => {
     // 음악이 이 연결을 넘겨받았으면 끊겼을 때 다시 붙는 것도 음악(discord-player)이 한다.
     // 둘이 같이 손대면 한쪽이 연결을 부숴버린다.
-    if (musicOwns(guildId)) return;
+    if (busy(guildId)) return;
     // 디스코드가 채널을 옮기는 중일 수도 있으니 잠깐 지켜본다.
     // 둘 중 하나로 넘어가면 스스로 회복한 것이므로 건드리지 않는다.
     try {
@@ -309,7 +330,7 @@ async function restoreAll(client) {
 
     for (const row of all()) {
       // 음악 재생 중이면 discord-player 가 연결을 쥐고 있으므로 건드리지 않는다
-      if (musicOwns(row.guild_id)) continue;
+      if (busy(row.guild_id)) continue;
       if (isConnected(row.guild_id)) {
         if (currentChannelId(row.guild_id) !== row.channel_id) {
           // 다른 채널로 옮겨져 있으면 원래 채널로 돌려놓는다
@@ -365,4 +386,25 @@ function stalled() {
   return [...paused.entries()].map(([guildId, v]) => ({ guildId, ...v }));
 }
 
-module.exports = { enable, disable, get, all, connect, restoreAll, status, isConnected, stalled };
+/** status() 결과를 한 줄로 */
+function describe(s) {
+  if (!s?.enabled) return '꺼짐';
+  if (s.paused) return `멈춤 — ${s.paused}`;
+  if (s.connected) return '붙어 있음';
+  if (s.retrying) return `다시 붙는 중 (${s.fails}번째)`;
+  return '붙기를 기다리는 중 (1분마다 확인)';
+}
+
+module.exports = {
+  enable,
+  disable,
+  get,
+  all,
+  connect,
+  restoreAll,
+  status,
+  describe,
+  isConnected,
+  stalled,
+  stayChannel,
+};

@@ -182,11 +182,11 @@ async function join(channel) {
   const player = createAudioPlayer({
     behaviors: { noSubscriber: NoSubscriberBehavior.Play },
   });
-  connection.subscribe(player);
+  const subscription = connection.subscribe(player);
 
   await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
 
-  const s = { connection, player, queue: [], speaking: false, channelId: channel.id };
+  const s = { connection, player, subscription, queue: [], speaking: false, channelId: channel.id };
   sessions.set(guildId, s);
 
   player.on(AudioPlayerStatus.Idle, () => {
@@ -206,13 +206,19 @@ function leave(guildId) {
   const s = sessions.get(guildId);
   if (!s) return false;
   s.queue.length = 0;
+  sessions.delete(guildId);
   try {
     s.player.stop(true);
-    s.connection.destroy();
+    s.subscription?.unsubscribe();
+    // 대기 상주 중이면 나가지 않는다. 다른 채널에서 읽고 있었으면 상주 채널로 돌아간다.
+    const stay = require('./voice-keeper').get(guildId);
+    if (!stay) s.connection.destroy();
+    else if (s.channelId !== stay.channel_id) {
+      s.connection.rejoin({ channelId: stay.channel_id, selfDeaf: true, selfMute: false });
+    }
   } catch {
     // 이미 끊겼으면 그만이다
   }
-  sessions.delete(guildId);
   return true;
 }
 
@@ -226,6 +232,7 @@ function release(guildId) {
   s.queue.length = 0;
   try {
     s.player.stop(true);
+    s.subscription?.unsubscribe();
   } catch {
     // 이미 멈췄으면 그만이다
   }

@@ -606,7 +606,9 @@ async function openGuild(id) {
         ? esc(g.serverLog.channel) + ' <span class="dim">(' + g.serverLog.kinds.join(', ') + ')</span>'
         : '<span class="dim">꺼짐</span>') + '</td></tr>' +
       '<tr><td class="k">음악 음질</td><td>' + (g.quality === 'pure' ? '최고 음질' : '보통') + '</td></tr>' +
-      '<tr><td class="k">음성 접속</td><td>' + (g.voice ? esc(g.voice.channel) : '<span class="dim">없음</span>') + '</td></tr>' +
+      '<tr><td class="k">음성 접속</td><td>' + (g.voice ? esc(g.voice.channel) + ' <span class="dim">(음악)</span>'
+        : g.stay ? esc(g.stay.channel) + ' <span class="dim">(대기 상주)</span>' : '<span class="dim">없음</span>') + '</td></tr>' +
+      '<tr><td class="k">대기 상주</td><td>' + (g.stay ? esc(g.stay.channel) + ' — ' + esc(g.stay.state) : '<span class="dim">꺼짐</span>') + '</td></tr>' +
       '</table></div>';
   } catch (e) {
     $('sDetail').innerHTML = '<div class="card no">' + esc(e.message) + '</div>';
