@@ -135,6 +135,8 @@ client.once(Events.ClientReady, async (c) => {
     console.log(`   ${t.required ? '[없음]' : '[주의]'} ${t.label}: ${t.reason} — ${t.hint}`);
   }
 
+  // 음성 연결 그룹을 discord-player 와 맞춘다 (voice.js) — 대기 상주·음악·읽어주기가 한 연결을 같이 쓰게
+  require('./voice').bind(c);
   await music.setup(client).catch((err) => console.error(`   음악 초기화 실패: ${err.message}`));
 
   // 재시작 후에도 이어져야 하는 것들 — 타이머·주기 작업 복원

@@ -1,10 +1,7 @@
-// 유튜브 음원 받기.
+// yt-dlp 로 링크 다루기 (유튜브·니코동 등 1700곳 넘게).
 //
-// 스트리밍으로 바로 트는 대신 music 폴더에 받아두고 로컬 파일로 재생한다.
-// 이렇게 하는 이유:
-//   1) 네트워크가 잠깐 막혀도 소리가 끊기지 않는다 (스트리밍의 가장 흔한 끊김 원인)
-//   2) 한 번 받아두면 다음부터는 곧바로 재생된다
-//   3) /재생 자동완성 목록에 그대로 올라온다
+//   /재생  — 파일로 남기지 않고 바로 흘려보낸다 (stream). 공개 봇이라 남이 튼 곡을 PC 에 쌓지 않는다.
+//   /받기 · 제어판 받기 — 파일로 받는다 (fetchMedia). 받는 것은 이 명령어들로만 한다.
 //
 // yt-dlp 는 유튜브 페이지의 자바스크립트를 돌려야 제대로 된 음질을 찾아낸다.
 // 따로 런타임을 깔지 않고 이미 있는 번들 Node 를 쓰게 한다.
@@ -206,25 +203,73 @@ function friendly(err, afterUpdate = false) {
   return out;
 }
 
-/** 받기 전에 제목·길이를 먼저 확인한다. */
-async function info(url) {
-  const out = await run(
+/**
+ * 받거나 틀기 전에 제목·길이를 먼저 확인한다.
+ * 유튜브가 403 을 주면 yt-dlp 를 갱신하고 한 번 더 해본다 (onUpdate 로 알린다).
+ */
+async function info(url, { onUpdate } = {}) {
+  const out = await runWithUpdate(
     [
       ...baseArgs(),
       '--skip-download',
       '--print',
-      '%(title)s\t%(duration)s\t%(uploader)s\t%(extractor_key)s',
+      '%(title)s\t%(duration)s\t%(uploader)s\t%(extractor_key)s\t%(thumbnail)s\t%(webpage_url)s',
       url,
     ],
-    { timeout: 60000 },
+    { timeout: 60000, onUpdate },
   );
-  const [title, duration, uploader, site] = out.split('\t');
+  const [title, duration, uploader, site, thumbnail, page] = out.split('\n')[0].split('\t');
+  const clean = (v) => (v && v !== 'NA' ? v : null);
   return {
-    title: title || '제목 없음',
+    title: clean(title) || '제목 없음',
     seconds: Number(duration) || 0,
-    uploader: uploader || '알 수 없음',
-    site: site || '알 수 없음',
+    uploader: clean(uploader) || '알 수 없음',
+    site: clean(site) || '알 수 없음',
+    thumbnail: clean(thumbnail),
+    url: clean(page) || url,
   };
+}
+
+/**
+ * 음원을 파일로 남기지 않고 바로 흘려보낸다 (/재생 용).
+ * yt-dlp 가 받은 소리를 표준 출력으로 내보내고, discord-player 가 그걸 ffmpeg 로 풀어 튼다.
+ * 곡을 넘기거나 멈춰서 흐름이 닫히면 yt-dlp 도 끈다.
+ */
+function stream(url) {
+  const { spawn } = require('node:child_process');
+  const { PassThrough } = require('node:stream');
+  const child = spawn(ytdlpPath(), [...baseArgs(), '-f', 'bestaudio/best', '-o', '-', url], {
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  // yt-dlp 의 출력이 먼저 닫혀 버리면 실패 이유를 넘길 수 없다. 사이에 하나를 두고
+  // yt-dlp 가 끝난 뒤에 정상 끝인지 실패인지 정해서 닫는다.
+  const out = new PassThrough({ highWaterMark: 1 << 20 });
+  let got = 0;
+  let err = '';
+  child.stdout.on('data', (c) => {
+    got += c.length;
+  });
+  child.stdout.pipe(out, { end: false });
+  child.stderr.on('data', (c) => {
+    err = (err + c).slice(-4000);
+  });
+  child.on('error', (e) => out.destroy(e));
+  child.on('close', (code) => {
+    if (out.destroyed) return;
+    if (code && !got) {
+      const last = err.split('\n').filter((l) => l && !/^WARNING:/.test(l)).pop() ?? `yt-dlp 가 ${code} 로 끝남`;
+      console.warn(`[음악] 흘려보내기 실패 — ${last.slice(0, 200)}`);
+      out.destroy(new Error(last.slice(0, 200)));
+    } else {
+      out.end();
+    }
+  });
+  // 곡을 넘기거나 멈춰서 흐름이 닫히면 yt-dlp 도 끈다
+  out.on('close', () => {
+    if (child.exitCode === null) child.kill();
+  });
+  return out;
 }
 
 /** 윈도우 파일 이름으로 쓸 수 있게 다듬는다. */
@@ -258,38 +303,6 @@ function existing(title) {
     if (fs.existsSync(target)) return target;
   }
   return null;
-}
-
-/** 음원을 받아 music 폴더 아래 "받은 음원" 에 넣는다. */
-async function download(url, { onStart, onUpdate } = {}) {
-  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-
-  const meta = await info(url);
-  const already = existing(meta.title);
-  if (already) return { ...meta, path: already, cached: true };
-
-  onStart?.(meta);
-
-  const ffmpeg = tool('ffmpeg');
-  const args = [
-    ...baseArgs(),
-    '-f',
-    'bestaudio/best',
-    '--extract-audio',
-    '--audio-format',
-    AUDIO_FORMAT,
-    '--audio-quality',
-    '0', // lame 최고 품질(VBR V0). 이때 붙는 헤더 덕에 재생 길이도 제대로 읽힌다
-    '--embed-metadata',
-  ];
-  if (ffmpeg?.ok) args.push('--ffmpeg-location', path.dirname(ffmpeg.path));
-  args.push('-o', path.join(DOWNLOAD_DIR, `${safeName(meta.title)}.%(ext)s`), url);
-
-  await runWithUpdate(args, { onUpdate });
-
-  const made = existing(meta.title);
-  if (!made) throw new Error('받기는 했는데 파일을 찾지 못했습니다.');
-  return { ...meta, path: made, cached: false };
 }
 
 /**
@@ -364,7 +377,7 @@ module.exports = {
   isYoutube,
   canTry,
   info,
-  download,
+  stream,
   fetchMedia,
   existing,
   safeName,

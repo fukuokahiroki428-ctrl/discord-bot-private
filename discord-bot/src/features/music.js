@@ -107,9 +107,14 @@ async function setup(client) {
   player = new Player(client);
   watchStalls();
 
-  // 유튜브를 비롯한 링크는 yt-dlp 로 받아서 로컬 파일로 재생한다 (features/ytdlp.js).
-  // discord-player 의 유튜브 추출기를 쓰지 않는 이유는, 받아두면 네트워크가 잠깐
-  // 막혀도 소리가 끊기지 않고 다음부터는 곧바로 나오기 때문이다.
+  // 유튜브를 비롯한 링크는 yt-dlp 로 파일 없이 바로 흘려보낸다 (features/ytdlp-extractor.js).
+  try {
+    const { YtDlpExtractor } = require('./ytdlp-extractor');
+    await player.extractors.register(YtDlpExtractor, {});
+    console.log('음악: yt-dlp 흘려보내기 등록 완료');
+  } catch (err) {
+    console.warn(`음악: yt-dlp 흘려보내기 등록 실패 — ${err.message}`);
+  }
 
   // 사운드클라우드 · 첨부파일 · Vimeo · 애플뮤직 · 스포티파이 등
   try {
