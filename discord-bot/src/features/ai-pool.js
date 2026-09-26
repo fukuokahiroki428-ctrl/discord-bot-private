@@ -209,9 +209,23 @@ async function callGemini(provider, key, messages, options, signal) {
   return text.trim();
 }
 
+/** 공급자가 돌려준 오류 본문에서 사람이 읽을 설명만 뽑는다 */
+function explain(err) {
+  const body = String(err.body ?? '');
+  try {
+    const parsed = JSON.parse(body);
+    const msg = parsed.error?.message ?? parsed.message ?? parsed.error;
+    if (msg) return String(typeof msg === 'string' ? msg : JSON.stringify(msg)).slice(0, 160);
+  } catch {
+    // JSON 이 아니면 앞부분만
+  }
+  return body.replace(/\s+/g, ' ').slice(0, 160);
+}
+
 function httpError(status, body, retryAfter) {
   const err = new Error(`HTTP ${status}${body ? `: ${String(body).slice(0, 200)}` : ''}`);
   err.status = status;
+  err.body = body;
   if (retryAfter) err.retryAfterMs = Number(retryAfter) * 1000;
   return err;
 }
@@ -287,8 +301,14 @@ async function complete(messages, options = {}, timeoutMs = 120_000) {
             // 쉬게 하지 않으면 요청마다 연결 시도로 시간을 버린다.
             benchKey(provider, index, 30_000, '연결 실패');
           } else if (err.status === 400 || err.status === 404) {
-            // 모델 이름이나 주소가 잘못된 경우 — 키를 바꿔도 소용없다
-            benchKey(provider, index, 5 * 60_000, `요청 거부됨 (${err.status}) — 모델/주소 확인`);
+            // 모델 이름이나 주소가 잘못된 경우 — 키를 바꿔도 소용없다.
+            // 공급자가 보낸 설명(모델이 없다 / 주소가 없다)을 같이 남겨야 어느 쪽인지 안다.
+            benchKey(
+              provider,
+              index,
+              5 * 60_000,
+              `요청 거부됨 (${err.status}) — 모델/주소 확인 [모델 ${provider.model} · 주소 ${provider.url ?? '기본'}] ${explain(err)}`,
+            );
           }
           errors.push(`${provider.name} 키#${index + 1}: ${err.message}`);
         }
