@@ -14,18 +14,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const api = require('./panel-api');
+const manual = require('./panel-manual');
 const { PAGE } = require('./panel-ui');
 
 let server = null;
 let token = null;
 let port = 0;
 
-function readBody(req) {
+function readBody(req, limit = 256 * 1024) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 256 * 1024) {
+      if (raw.length > limit) {
         reject(new Error('보낸 내용이 너무 큽니다.'));
         req.destroy();
       }
@@ -60,13 +61,30 @@ async function route(client, req, here) {
     return api.guildStats(client, guildId, Number(days) || 14);
   }
 
+  // 수동 조종 탭 (panel-manual.js)
+  if (req.method === 'GET' && p.startsWith('/api/manual/channels/')) {
+    return manual.channels(client, p.slice('/api/manual/channels/'.length));
+  }
+  if (req.method === 'GET' && p.startsWith('/api/manual/messages/')) {
+    // /api/manual/messages/<채널>[/<이 메시지보다 앞>]
+    const [channelId, before] = p.slice('/api/manual/messages/'.length).split('/');
+    return manual.messages(client, channelId, before);
+  }
+
   if (req.method === 'GET' && p.startsWith('/api/guild/')) {
     return api.guildSettings(client, p.slice('/api/guild/'.length));
   }
 
   if (req.method === 'POST') {
-    const body = await readBody(req);
+    // 수동 조종으로 보내는 파일은 base64 라 원래 크기보다 1/3 쯤 커진다 (화면에서 합쳐 25MB 까지 받는다)
+    const body = await readBody(req, p === '/api/manual/act' ? 40 * 1024 * 1024 : 256 * 1024);
     switch (p) {
+      case '/api/manual/act':
+        return manual.act(client, body);
+      case '/api/manual/users':
+        return manual.findUsers(client, body);
+      case '/api/manual/dm':
+        return manual.openDm(client, body);
       case '/api/presence':
         return api.setPresence(client, body);
       case '/api/profile':

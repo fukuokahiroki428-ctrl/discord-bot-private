@@ -407,4 +407,5 @@ module.exports = {
   isConnected,
   stalled,
   stayChannel,
+  busy,
 };
