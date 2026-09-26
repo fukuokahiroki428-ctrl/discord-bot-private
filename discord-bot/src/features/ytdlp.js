@@ -292,7 +292,11 @@ function openStream(url, { opus = false, timeout = 45_000 } = {}) {
   const { spawn } = require('node:child_process');
   const { PassThrough } = require('node:stream');
   const format = opus ? 'bestaudio[acodec=opus][ext=webm]' : 'bestaudio/best';
-  const child = spawn(ytdlpPath(), [...baseArgs(), '-f', format, '-o', '-', url], {
+  const args = [...baseArgs(), '-f', format];
+  // 유튜브가 HLS(조각 목록)로만 줄 때 yt-dlp 는 ffmpeg 로 이어 붙인다
+  const ffmpeg = tool('ffmpeg');
+  if (ffmpeg?.ok) args.push('--ffmpeg-location', path.dirname(ffmpeg.path));
+  const child = spawn(ytdlpPath(), [...args, '-o', '-', url], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -337,7 +341,9 @@ function openStream(url, { opus = false, timeout = 45_000 } = {}) {
       if (code && !got) {
         const e = new Error(reason(code));
         e.noFormat = /requested format is not available/i.test(err);
-        if (!e.noFormat) console.warn(`[음악] 흘려보내기 실패 — ${e.message}`);
+        // 영상이 없거나 비공개·연령 제한·봇 차단이면 형식을 바꿔 다시 해봐야 소용없다
+        e.final = /Video unavailable|Private video|confirm your age|Sign in to confirm|not a bot/i.test(err);
+        console.warn(`[음악] 흘려보내기 실패 (${opus ? '원본 opus' : '일반'}) — ${e.message}`);
         fail(e);
       } else {
         out.end();

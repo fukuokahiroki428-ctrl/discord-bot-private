@@ -26,6 +26,9 @@ const AUDIO_OPTIONS = {
   // 이것까지 꺼야 discord-player 가 "손댈 것이 없다" 고 보고 원본 opus 를 그대로 보낸다.
   // (하나라도 켜져 있으면 원본도 풀었다 다시 묶는다.) 되감기·넘기기는 ffmpeg 쪽으로 따로 된다.
   disableSeeker: true,
+  // 소리를 못 열면 discord-player 는 같은 제목을 다른 사이트(사운드클라우드 등)에서 찾아
+  // 대신 튼다. 그러면 엉뚱한 곡이 나온다. 차라리 실패 이유를 보여준다.
+  disableFallbackStream: true,
 };
 
 /**
@@ -210,7 +213,9 @@ async function setup(client) {
 
   player.events.on('playerError', (queue, error) => {
     console.error('[음악] 재생 오류:', error.message);
-    queue.metadata?.channel?.send(`트랙 재생에 실패했습니다: ${error.message}`).catch(() => {});
+    queue.metadata?.channel
+      ?.send(`❌ **${queue.currentTrack?.title ?? '이 곡'}** 을(를) 틀지 못했습니다: ${String(error.message).slice(0, 300)}`)
+      .catch(() => {});
   });
 
   return player;

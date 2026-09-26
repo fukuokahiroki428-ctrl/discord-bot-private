@@ -77,8 +77,10 @@ class YtDlpExtractor extends BaseExtractor {
         const stream = await ytdlp.openStream(url, { opus: true });
         return { stream, $fmt: 'webm/opus' };
       } catch (err) {
-        // 원본 opus 가 없는 영상이면 일반으로 다시 연다 (그 곡만 ffmpeg 로 변환)
-        if (!err.noFormat) throw err;
+        // 영상 자체가 없거나 막힌 것이면 다시 해봐야 같다
+        if (err.final) throw err;
+        // 원본 opus 를 못 연 경우(형식 없음 등)는 일반으로 다시 연다 (그 곡만 ffmpeg 로 변환)
+        console.warn(`[음악] 원본 opus 로 못 열어 일반으로 다시 엽니다 — ${err.message}`);
       }
     }
     return ytdlp.openStream(url);
