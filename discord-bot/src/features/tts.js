@@ -18,7 +18,7 @@ const {
   AudioPlayerStatus,
   NoSubscriberBehavior,
   StreamType,
-} = require('@discordjs/voice');
+} = require('../voice');
 const { PermissionFlagsBits } = require('discord.js');
 const { db } = require('../db');
 
@@ -162,6 +162,14 @@ async function join(channel) {
     throw new Error(`${channel.name} 에 들어가거나 말할 권한이 없습니다.`);
   }
 
+  // 음성 연결은 서버마다 하나뿐이다. 읽어주기가 끼어들면 음악 소리가 끊기고 멈춘 채로 남는다.
+  const queue = require('./music').getQueue(guildId);
+  if (queue && (queue.isPlaying() || queue.tracks.size > 0)) {
+    throw new Error('음악이 나오는 동안에는 읽어주기를 쓸 수 없습니다. 음악이 끝나거나 멈춘 뒤 해주세요.');
+  }
+  // 음악은 끝났는데 대기 상주로 연결만 쥐고 있으면 놓게 한다
+  queue?.delete();
+
   const connection = joinVoiceChannel({
     channelId: channel.id,
     guildId,
@@ -203,6 +211,23 @@ function leave(guildId) {
     s.connection.destroy();
   } catch {
     // 이미 끊겼으면 그만이다
+  }
+  sessions.delete(guildId);
+  return true;
+}
+
+/**
+ * 음악이 연결을 넘겨받을 때 부른다. 읽던 것을 멈추고 자리만 비킨다.
+ * leave() 와 달리 연결은 끊지 않는다 — 음악이 같은 연결을 이어서 쓴다.
+ */
+function release(guildId) {
+  const s = sessions.get(guildId);
+  if (!s) return false;
+  s.queue.length = 0;
+  try {
+    s.player.stop(true);
+  } catch {
+    // 이미 멈췄으면 그만이다
   }
   sessions.delete(guildId);
   return true;
@@ -264,6 +289,7 @@ module.exports = {
   synth,
   join,
   leave,
+  release,
   speak,
   session,
   sweep,

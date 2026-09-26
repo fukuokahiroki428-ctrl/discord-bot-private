@@ -4,7 +4,7 @@ const {
   ChannelType,
   MessageFlags,
 } = require('discord.js');
-const { getVoiceConnection } = require('@discordjs/voice');
+const { getVoiceConnection } = require('../voice');
 const music = require('../features/music');
 const keeper = require('../features/voice-keeper');
 

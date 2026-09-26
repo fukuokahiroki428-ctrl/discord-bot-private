@@ -4,6 +4,7 @@ const music = require('../features/music');
 const { getPlayer } = music;
 const library = require('../features/library');
 const keeper = require('../features/voice-keeper');
+const tts = require('../features/tts');
 const ytdlp = require('../features/ytdlp');
 
 function isUrl(query) {
@@ -122,6 +123,9 @@ module.exports = {
     try {
       // 대기 상주가 켜져 있으면 곡이 끝나거나 사람이 없어도 나가지 않는다
       const staying = Boolean(keeper.get(interaction.guild.id));
+
+      // 읽어주기가 연결을 쓰고 있으면 비켜달라고 한다. 연결은 음악이 이어서 쓴다.
+      tts.release(interaction.guild.id);
 
       const { track, searchResult } = await getPlayer().play(voiceChannel, target, {
         searchEngine,
