@@ -159,6 +159,7 @@ client.once(Events.ClientReady, async (c) => {
     ],
     ['예약', () => require('./features/schedule').start(client)],
     ['범프 알림', () => require('./features/bump').start(client)],
+    ['음악 채널', () => require('./features/music-ui').restoreAll(client).catch((err) => console.warn(`   음악 채널: ${err.message}`))],
     ['기록 자동 백업', () => require('./features/data-admin').startAutoBackup()],
     [
       '읽기',

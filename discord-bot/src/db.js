@@ -99,6 +99,7 @@ db.exec(`
 // 나중에 늘어난 칼럼은 여기서 따로 붙여야 한다.
 for (const [table, column, definition] of [
   ['guild_config', 'music_quality', "TEXT NOT NULL DEFAULT 'normal'"],
+  ['guild_config', 'music_volume', 'INTEGER NOT NULL DEFAULT 100'],
 ]) {
   const has = db
     .prepare(`PRAGMA table_info(${table})`)

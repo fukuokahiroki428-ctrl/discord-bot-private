@@ -230,15 +230,69 @@ async function info(url, { onUpdate } = {}) {
   };
 }
 
+// ── 검색 · 재생목록 ─────────────────────────────────────────
+
+/** 유튜브 재생목록 주소인가 (영상 없이 목록만 있는 주소) */
+function isPlaylist(url) {
+  try {
+    const u = new URL(String(url));
+    return /youtube\.com$/i.test(u.hostname.replace(/^(www|m|music)\./, '')) && u.pathname === '/playlist' && u.searchParams.has('list');
+  } catch {
+    return false;
+  }
+}
+
+function entryOf(e) {
+  const id = e.id;
+  const youtube = /youtube/i.test(e.ie_key ?? e.extractor_key ?? 'youtube');
+  return {
+    title: e.title || '제목 없음',
+    seconds: Number(e.duration) || 0,
+    uploader: e.channel || e.uploader || '알 수 없음',
+    site: 'Youtube',
+    thumbnail: youtube && id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : (e.thumbnails?.at(-1)?.url ?? null),
+    url: e.url && /^https?:/.test(e.url) ? e.url : `https://www.youtube.com/watch?v=${id}`,
+    live: e.live_status === 'is_live',
+  };
+}
+
+async function flatJson(target, extra = []) {
+  const out = await runWithUpdate([...baseArgs(), '--flat-playlist', '-J', ...extra, target], { timeout: 60000 });
+  return JSON.parse(out);
+}
+
+/** 유튜브에서 찾는다 (국내 음악봇처럼 제목만 쳐도 된다). 결과 n개. */
+async function search(query, n = 5) {
+  const q = String(query).replace(/\s+/g, ' ').trim().slice(0, 200);
+  const data = await flatJson(`ytsearch${n}:${q}`);
+  return (data.entries ?? []).filter((e) => e?.id).map(entryOf);
+}
+
+/** 재생목록의 곡들 (많아도 앞 100곡까지) */
+async function playlist(url, max = 100) {
+  const data = await flatJson(url, ['--yes-playlist', '--playlist-end', String(max)]);
+  return {
+    title: data.title || '재생목록',
+    url: data.webpage_url || url,
+    uploader: data.channel || data.uploader || '',
+    entries: (data.entries ?? []).filter((e) => e?.id && e.title !== '[Private video]' && e.title !== '[Deleted video]').map(entryOf),
+  };
+}
+
+// ── 흘려보내기 ─────────────────────────────────────────────
+// 음원을 파일로 남기지 않고 바로 흘려보낸다 (/재생 용).
+// opus 가 true 면 유튜브 원본 opus(webm) 만 고른다. 이걸 풀지 않고 그대로 디스코드에 보내면
+// 변환 손실이 전혀 없다 (국내 음악봇들이 쓰는 Lavalink 와 같은 방식). 없으면 실패하고, 그때 일반으로 다시 연다.
+
 /**
- * 음원을 파일로 남기지 않고 바로 흘려보낸다 (/재생 용).
- * yt-dlp 가 받은 소리를 표준 출력으로 내보내고, discord-player 가 그걸 ffmpeg 로 풀어 튼다.
- * 곡을 넘기거나 멈춰서 흐름이 닫히면 yt-dlp 도 끈다.
+ * yt-dlp 출력을 연다. 첫 소리 조각이 올 때까지 기다렸다가 흐름을 돌려준다
+ * (그 전에 실패하면 이유와 함께 거절한다). 곡을 넘기거나 멈춰서 흐름이 닫히면 yt-dlp 도 끈다.
  */
-function stream(url) {
+function openStream(url, { opus = false, timeout = 45_000 } = {}) {
   const { spawn } = require('node:child_process');
   const { PassThrough } = require('node:stream');
-  const child = spawn(ytdlpPath(), [...baseArgs(), '-f', 'bestaudio/best', '-o', '-', url], {
+  const format = opus ? 'bestaudio[acodec=opus][ext=webm]' : 'bestaudio/best';
+  const child = spawn(ytdlpPath(), [...baseArgs(), '-f', format, '-o', '-', url], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -247,29 +301,52 @@ function stream(url) {
   const out = new PassThrough({ highWaterMark: 1 << 20 });
   let got = 0;
   let err = '';
-  child.stdout.on('data', (c) => {
-    got += c.length;
+  const reason = (code) =>
+    (err.split('\n').filter((l) => l && !/^WARNING:/.test(l)).pop() ?? `yt-dlp 가 ${code} 로 끝남`).slice(0, 200);
+
+  return new Promise((resolve, reject) => {
+    let started = false;
+    // 돌려주기 전의 실패는 거절로만 알린다 (그때는 흐름에 듣는 쪽이 없어 오류를 던지면 봇이 죽는다)
+    const fail = (e) => {
+      if (started) out.destroy(e);
+      else {
+        reject(e);
+        out.destroy();
+      }
+    };
+    const timer = setTimeout(() => fail(new Error('음원을 여는 데 너무 오래 걸립니다.')), timeout);
+    child.stdout.once('data', () => {
+      clearTimeout(timer);
+      started = true;
+      resolve(out);
+    });
+    child.stdout.on('data', (c) => {
+      got += c.length;
+    });
+    child.stdout.pipe(out, { end: false });
+    child.stderr.on('data', (c) => {
+      err = (err + c).slice(-4000);
+    });
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      fail(e);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (out.destroyed) return;
+      if (code && !got) {
+        const e = new Error(reason(code));
+        e.noFormat = /requested format is not available/i.test(err);
+        if (!e.noFormat) console.warn(`[음악] 흘려보내기 실패 — ${e.message}`);
+        fail(e);
+      } else {
+        out.end();
+      }
+    });
+    out.on('close', () => {
+      if (child.exitCode === null) child.kill();
+    });
   });
-  child.stdout.pipe(out, { end: false });
-  child.stderr.on('data', (c) => {
-    err = (err + c).slice(-4000);
-  });
-  child.on('error', (e) => out.destroy(e));
-  child.on('close', (code) => {
-    if (out.destroyed) return;
-    if (code && !got) {
-      const last = err.split('\n').filter((l) => l && !/^WARNING:/.test(l)).pop() ?? `yt-dlp 가 ${code} 로 끝남`;
-      console.warn(`[음악] 흘려보내기 실패 — ${last.slice(0, 200)}`);
-      out.destroy(new Error(last.slice(0, 200)));
-    } else {
-      out.end();
-    }
-  });
-  // 곡을 넘기거나 멈춰서 흐름이 닫히면 yt-dlp 도 끈다
-  out.on('close', () => {
-    if (child.exitCode === null) child.kill();
-  });
-  return out;
 }
 
 /** 윈도우 파일 이름으로 쓸 수 있게 다듬는다. */
@@ -377,7 +454,10 @@ module.exports = {
   isYoutube,
   canTry,
   info,
-  stream,
+  openStream,
+  search,
+  playlist,
+  isPlaylist,
   fetchMedia,
   existing,
   safeName,
