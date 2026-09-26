@@ -62,6 +62,10 @@ function baseArgs() {
   // (--print 결과는 stdout 으로, 경고는 stderr 로 가므로 섞이지 않는다)
   const args = ['--no-playlist', '--no-progress'];
 
+  // 이 봇은 여러 서버가 같이 쓰는 공개 봇이다. 누구의 로그인 정보도 쓰지 않는다.
+  // 이 PC 의 다른 프로그램이 yt-dlp 설정 파일에 쿠키·로그인을 적어 두었더라도 무시한다.
+  args.push('--ignore-config', '--no-cookies', '--no-cookies-from-browser');
+
   // 유튜브에 어떤 앱인 척 접속할지(player_client). TV 앱·사파리 방식은 영상 데이터에서
   // 403 을 덜 받는다. 같은 PC 의 Hanishiki(Predormition)가 쓰는 설정을 그대로 따른다.
   // 로그인·쿠키 없이 쓰는 yt-dlp 공식 옵션이다. 유튜브 말고 다른 사이트에는 영향이 없다.
