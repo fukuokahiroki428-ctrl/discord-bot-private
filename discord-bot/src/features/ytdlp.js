@@ -12,7 +12,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const tools = require('../tools');
-const paths = require('../paths');
 
 const MUSIC_DIR = process.env.MUSIC_DIR || path.join(__dirname, '..', '..', '..', 'music');
 const DOWNLOAD_DIR = path.join(MUSIC_DIR, '받은 음원');
@@ -51,78 +50,6 @@ function ytdlpPath() {
   return found.path;
 }
 
-// ── 로그인 쿠키 (Hanishiki 방식) ─────────────────────────────
-// 유튜브가 "봇이 아닌지 확인" 으로 막거나 403 을 계속 줄 때, 로그인한 브라우저의 쿠키를 주면 풀린다.
-// Hanishiki 처럼 <사이트>_cookies.txt (Netscape 형식) 가 있으면 저절로 쓴다:
-//   봇데이터\설정\youtube_cookies.txt   (니코동은 niconico_cookies.txt)
-// 파일이 없으면 .env 의 YTDLP_COOKIES_BROWSER (예: firefox) 로 브라우저에서 바로 읽는다.
-// (크롬·엣지는 127 버전부터 쿠키를 암호화해서 브라우저에서 바로 읽기가 안 된다 — 파일로 내보내야 한다)
-//
-// 쿠키를 쓰면 유튜브가 그 구글 계정을 봇으로 보고 막을 수 있다. 반드시 버려도 되는 부계정으로 만든다.
-// 쿠키 파일은 로그인 그 자체라 로그·화면 어디에도 내용을 찍지 않는다.
-const COOKIE_SITES = [
-  { site: 'youtube', test: /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i },
-  { site: 'niconico', test: /(^|\.)(nicovideo\.jp|nico\.ms)$/i },
-];
-
-function siteOf(url) {
-  let host = '';
-  try {
-    host = new URL(String(url)).hostname;
-  } catch {
-    return null;
-  }
-  return COOKIE_SITES.find((s) => s.test.test(host))?.site ?? null;
-}
-
-function cookieFile(site) {
-  return path.join(paths.CONFIG_DIR, `${site}_cookies.txt`);
-}
-
-/** 쿠키 파일이 쓸 만한가 (Netscape 형식: 탭으로 나뉜 7칸짜리 줄이 있어야 한다) */
-function checkCookieFile(file) {
-  let text;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
-    return { ok: false, why: '파일이 없습니다' };
-  }
-  // 주석 줄(#)은 빼되, 로그인 쿠키가 붙는 "#HttpOnly_" 줄은 진짜 쿠키다
-  const rows = text.split(/\r?\n/).filter((l) => l && (!l.startsWith('#') || l.startsWith('#HttpOnly_')));
-  const good = rows.filter((l) => l.split('\t').length >= 7);
-  if (!good.length) return { ok: false, why: 'Netscape 형식(cookies.txt)이 아닙니다. 확장 프로그램으로 다시 내보내세요' };
-  const login = good.some((l) => /\t(SAPISID|__Secure-3PAPISID|LOGIN_INFO|user_session)\t/.test(l));
-  return { ok: true, count: good.length, login };
-}
-
-/** 이 주소에 붙일 쿠키 옵션 */
-function cookieArgs(url) {
-  const site = siteOf(url);
-  if (!site) return [];
-  const file = cookieFile(site);
-  if (fs.existsSync(file)) {
-    if (checkCookieFile(file).ok) return ['--cookies', file];
-    console.warn(`[받기] ${path.basename(file)} 이(가) 올바른 형식이 아니라 쓰지 않습니다`);
-  }
-  const browser = String(process.env.YTDLP_COOKIES_BROWSER ?? '').trim();
-  if (site === 'youtube' && browser && browser !== 'none') return ['--cookies-from-browser', browser];
-  return [];
-}
-
-/** /진단 · 제어판에 보여줄 쿠키 상태 (내용은 없이) */
-function cookieStatus() {
-  return COOKIE_SITES.map(({ site }) => {
-    const file = cookieFile(site);
-    if (fs.existsSync(file)) {
-      const c = checkCookieFile(file);
-      return { site, mode: 'file', file, ok: c.ok, login: c.login, count: c.count ?? 0, why: c.why ?? null };
-    }
-    const browser = String(process.env.YTDLP_COOKIES_BROWSER ?? '').trim();
-    if (site === 'youtube' && browser && browser !== 'none') return { site, mode: 'browser', browser, ok: true };
-    return { site, mode: 'none', ok: false };
-  });
-}
-
 /**
  * yt-dlp 에 항상 붙이는 옵션.
  *
@@ -130,18 +57,19 @@ function cookieStatus() {
  * 원래는 Deno 를 쓰는데, Predormition 이 깔려 있으면 그 안에 Deno 가 있으므로 그걸 쓰고,
  * 없으면 봇이 쓰는 Node 로 대신한다. 둘 다 없으면 저음질만 잡히지만 재생은 된다.
  */
-function baseArgs(url) {
+function baseArgs() {
   // 경고는 끄지 않는다. 받기가 실패했을 때 원인이 대개 경고 쪽에 먼저 찍힌다.
   // (--print 결과는 stdout 으로, 경고는 stderr 로 가므로 섞이지 않는다)
   const args = ['--no-playlist', '--no-progress'];
 
+  // 이 봇은 여러 서버가 같이 쓰는 공개 봇이다. 누구의 로그인 정보도 쓰지 않는다.
+  // 이 PC 의 다른 프로그램이 yt-dlp 설정 파일에 쿠키·로그인을 적어 두었더라도 무시한다.
+  args.push('--ignore-config', '--no-cookies', '--no-cookies-from-browser');
+
   // 유튜브에 어떤 앱인 척 접속할지(player_client). TV 앱·사파리 방식은 영상 데이터에서
   // 403 을 덜 받는다. 같은 PC 의 Hanishiki(Predormition)가 쓰는 설정을 그대로 따른다.
-  // yt-dlp 공식 옵션이다. 유튜브 말고 다른 사이트에는 영향이 없다.
+  // 로그인·쿠키 없이 쓰는 yt-dlp 공식 옵션이다. 유튜브 말고 다른 사이트에는 영향이 없다.
   args.push('--extractor-args', 'youtube:player_client=default,tv,web_safari');
-
-  // 로그인 쿠키가 있으면 같이 준다 (위 설명). 없으면 아무것도 안 붙는다.
-  args.push(...cookieArgs(url));
 
   const deno = tool('deno');
   if (deno?.ok) {
@@ -167,28 +95,14 @@ function runOnce(args, { timeout = 300000 } = {}) {
 
         const text = String(stderr || err.message);
         // 흔한 실패는 알아들을 수 있는 말로 바꿔준다
-        const usedCookies = args.includes('--cookies') || args.includes('--cookies-from-browser');
         if (/Sign in to confirm|not a bot/i.test(text)) {
-          const e = new Error(
-            usedCookies
-              ? '유튜브가 막았습니다. 쿠키가 만료됐거나 그 계정이 막혔습니다. youtube_cookies.txt 를 새로 내보내 주세요.'
-              : '유튜브가 봇으로 의심해 막았습니다. 봇데이터\\설정\\youtube_cookies.txt 를 넣으면 풀립니다 (README 의 "유튜브 쿠키").',
-          );
-          e.botCheck = true;
-          e.usedCookies = usedCookies;
-          return reject(e);
+          return reject(new Error('유튜브가 이 요청을 막았습니다. 잠시 뒤 다시 시도해주세요.'));
         }
         if (/Video unavailable|Private video/i.test(text)) {
           return reject(new Error('비공개이거나 삭제된 영상입니다.'));
         }
-        if (/age.?restricted|confirm your age|inappropriate for some users/i.test(text)) {
-          return reject(
-            new Error(
-              usedCookies
-                ? '연령 제한 영상입니다. 쿠키의 계정이 성인 인증이 안 된 것 같습니다.'
-                : '연령 제한 영상입니다. 성인 인증된 부계정의 youtube_cookies.txt 를 넣으면 받을 수 있습니다.',
-            ),
-          );
+        if (/age.?restricted|confirm your age/i.test(text)) {
+          return reject(new Error('연령 제한이 걸린 영상이라 받을 수 없습니다.'));
         }
         if (err.killed) {
           return reject(new Error('시간이 너무 오래 걸려 그만두었습니다.'));
@@ -198,7 +112,6 @@ function runOnce(args, { timeout = 300000 } = {}) {
         const error = new Error((last ?? '알 수 없는 오류').slice(0, 200));
         error.retryable = RETRYABLE.test(text);
         error.forbidden = /HTTP Error 403/i.test(text);
-        error.usedCookies = usedCookies;
         // 원인은 대개 경고 쪽에 먼저 나온다 (자바스크립트 풀이 실패, 형식 없음 등)
         error.warnings = lines.filter((l) => /^WARNING:/.test(l)).slice(-5);
         return reject(error);
@@ -231,7 +144,7 @@ async function run(args, options = {}) {
 
 // ── 유튜브가 403 을 줄 때 ──────────────────────────────────────
 // 제목은 받아지는데 영상 데이터에서 403 이 나는 것은, 대개 유튜브가 방식을 바꿨는데
-// yt-dlp 가 아직 옛 버전이라서다. 대개 yt-dlp 를 새로 받으면 풀린다 (그래도 안 되면 쿠키, 위 설명).
+// yt-dlp 가 아직 옛 버전이라서다. 로그인·쿠키 같은 우회가 아니라 yt-dlp 를 새로 받으면 풀린다.
 // 그래서 403 이 나면 한 번 스스로 갱신하고 다시 해본다. 너무 자주 갱신하지 않게 간격을 둔다.
 const AUTO_UPDATE_GAP_MS = 6 * 60 * 60_000;
 let lastAutoUpdate = 0;
@@ -290,7 +203,6 @@ function friendly(err, afterUpdate = false) {
   );
   out.forbidden = true;
   out.afterUpdate = afterUpdate;
-  out.usedCookies = err.usedCookies;
   return out;
 }
 
@@ -298,7 +210,7 @@ function friendly(err, afterUpdate = false) {
 async function info(url) {
   const out = await run(
     [
-      ...baseArgs(url),
+      ...baseArgs(),
       '--skip-download',
       '--print',
       '%(title)s\t%(duration)s\t%(uploader)s\t%(extractor_key)s',
@@ -360,7 +272,7 @@ async function download(url, { onStart, onUpdate } = {}) {
 
   const ffmpeg = tool('ffmpeg');
   const args = [
-    ...baseArgs(url),
+    ...baseArgs(),
     '-f',
     'bestaudio/best',
     '--extract-audio',
@@ -404,7 +316,7 @@ async function fetchMedia(
   onStart?.(meta);
 
   const ffmpeg = tool('ffmpeg');
-  const args = [...baseArgs(url)];
+  const args = [...baseArgs()];
 
   if (mode === 'audio') {
     args.push('-f', 'bestaudio/best', '--extract-audio',
@@ -457,8 +369,5 @@ module.exports = {
   existing,
   safeName,
   formatSeconds,
-  cookieStatus,
-  cookieArgs,
-  checkCookieFile,
   DOWNLOAD_DIR,
 };
