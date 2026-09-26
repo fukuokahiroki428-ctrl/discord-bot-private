@@ -316,7 +316,8 @@ const PAGE = String.raw`<!doctype html>
   </section>
 
   <section id="manual">
-    <div class="warn" style="margin:0 0 10px">봇 계정을 사람처럼 직접 씁니다. 여기서 한 일은 모두 <b>봇 이름</b>으로 나가고 로그에 남습니다.</div>
+    <div class="warn" style="margin:0 0 10px">봇 계정을 사람처럼 직접 씁니다. 여기서 한 일은 모두 <b>봇 이름</b>으로 나가고 로그에 남습니다.
+      <button class="act" style="margin:0 0 0 10px" onclick="window.open('/discord' + K, '_blank')">디스코드 화면으로 열기 ↗</button></div>
     <div class="mc">
       <div class="side">
         <div class="top">
@@ -872,7 +873,7 @@ function mDrawChannels() {
         ? '<span class="jn" onclick="event.stopPropagation();' + (here ? 'mVoiceLeave()' : 'mVoiceJoin(\'' + c.id + '\')') + '">' + (here ? '나가기' : '들어가기') + '</span>'
         : '') +
       icon + esc(c.name) + (here ? ' <span class="ok">●</span>' : '') +
-      (c.people && c.people.length ? '<div class="ppl">' + c.people.map(esc).join(', ') + '</div>' : '') + '</div>');
+      (c.people && c.people.length ? '<div class="ppl">' + c.people.map((x) => esc(x.name)).join(', ') + '</div>' : '') + '</div>');
   }
   $('mChannels').innerHTML = out.join('') || '<div class="empty">봇이 볼 수 있는 채널이 없습니다</div>';
   $('mVoice').innerHTML = g.voice
@@ -959,7 +960,7 @@ function mDraw(forceBottom) {
         '<div class="au">' + esc(m.author) + (m.bot ? '<span class="tg">' + (m.mine ? '나 (봇)' : '봇') + '</span>' : '') +
           '<span class="tm">' + mTime(m.at) + (m.edited ? ' (수정됨)' : '') + (m.pinned ? ' 📌' : '') + '</span></div>' +
         '<div class="tx" id="mt_' + m.id + '">' + mFormat(m.text) + '</div>' +
-        m.embeds.map((e) => '<div class="eb">' + esc(e) + '</div>').join('') +
+        m.embeds.filter((e) => e.title || e.description).map((e) => '<div class="eb">' + esc([e.title, e.description].filter(Boolean).join(' — ').slice(0, 300)) + '</div>').join('') +
         (m.stickers.length ? '<div class="dim">[스티커: ' + m.stickers.map(esc).join(', ') + ']</div>' : '') +
         m.files.map((f) => '<div class="fl">' + (f.image
           ? '<a href="' + esc(f.url) + '" target="_blank"><img src="' + esc(f.url) + '" alt="' + esc(f.name) + '"></a>'

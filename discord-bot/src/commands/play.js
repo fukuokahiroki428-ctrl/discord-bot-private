@@ -50,6 +50,13 @@ module.exports = {
       });
     }
 
+    if (require('../features/voice-call').active(interaction.guild.id)) {
+      return interaction.reply({
+        content: '지금 봇이 제어판에서 음성 통화 중입니다. 통화가 끝난 뒤 틀어주세요.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
     const me = interaction.guild.members.me;
     const perms = voiceChannel.permissionsFor(me);
     if (!perms.has(PermissionFlagsBits.Connect) || !perms.has(PermissionFlagsBits.Speak)) {

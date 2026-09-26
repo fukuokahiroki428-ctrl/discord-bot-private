@@ -162,6 +162,9 @@ async function join(channel) {
     throw new Error(`${channel.name} 에 들어가거나 말할 권한이 없습니다.`);
   }
 
+  if (require('./voice-call').active(guildId)) {
+    throw new Error('제어판에서 봇으로 음성 통화 중입니다. 통화가 끝난 뒤 해주세요.');
+  }
   // 음성 연결은 서버마다 하나뿐이다. 읽어주기가 끼어들면 음악 소리가 끊기고 멈춘 채로 남는다.
   const queue = require('./music').getQueue(guildId);
   if (queue && (queue.isPlaying() || queue.tracks.size > 0)) {
