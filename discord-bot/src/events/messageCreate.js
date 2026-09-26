@@ -6,6 +6,11 @@ const afk = require('../features/afk');
 const sticky = require('../features/sticky');
 const stats = require('../features/stats');
 const tts = require('../features/tts');
+const bump = require('../features/bump');
+const security = require('../features/security');
+const autothread = require('../features/autothread');
+const wordchain = require('../features/wordchain');
+const learn = require('../features/learn');
 
 // 사용자별로 AI 요청이 겹치지 않게 막는다 (로컬 모델은 동시 처리가 느리다)
 const busy = new Set();
@@ -14,7 +19,14 @@ module.exports = {
   name: Events.MessageCreate,
 
   async execute(message) {
-    if (message.author.bot || !message.guild) return;
+    if (!message.guild) return;
+    // DISBOARD 의 "범프 완료" 답은 봇이 쓴 글이라 봇 거르기보다 먼저 본다
+    if (message.author.id === bump.DISBOARD_ID) {
+      await bump.onMessage(message).catch((err) => console.error(`[범프] ${err.message}`));
+    }
+    // 자동 스레드는 "봇 글 포함" 설정이 있어 역시 먼저 본다
+    autothread.onMessage(message).catch((err) => console.error(`[자동스레드] ${err.message}`));
+    if (message.author.bot) return;
 
     // 1) 자동 관리 — 여기서 처리되면 아래로 안 내려간다
     const handled = await moderation.handleMessage(message).catch((err) => {
@@ -22,6 +34,13 @@ module.exports = {
       return false;
     });
     if (handled) return;
+
+    // 1-1) 보안 — 피싱·초대 링크를 지웠으면 여기서 끝
+    const blocked = await security.onMessage(message).catch((err) => {
+      console.error(`[보안] ${err.message}`);
+      return false;
+    });
+    if (blocked) return;
 
     // 2) 통계 세기 — 메모리에만 더하므로 거의 공짜다
     stats.countMessage(message);
@@ -37,6 +56,16 @@ module.exports = {
 
     // 6) 레벨 경험치 — 실패해도 대화 흐름을 막지 않는다
     await grantLevelXp(message).catch((err) => console.error(`[레벨] ${err.message}`));
+
+    // 6-1) 끝말잇기 — 게임 중인 채널이면 단어를 받는다
+    await wordchain.onMessage(message).catch((err) => console.error(`[끝말잇기] ${err.message}`));
+
+    // 6-2) 자동응답 · "봇이름아 ..." 로 부르면 가르친 말로 답한다
+    const answered = await learn.onMessage(message).catch((err) => {
+      console.error(`[가르치기] ${err.message}`);
+      return false;
+    });
+    if (answered) return;
 
     // 7) 봇을 멘션했으면 AI로 답한다 (@everyone / @here 는 제외)
     if (!message.mentions.users.has(message.client.user.id)) return;
