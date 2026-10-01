@@ -86,8 +86,28 @@ class YtDlpExtractor extends BaseExtractor {
     return ytdlp.openStream(url);
   }
 
-  async getRelatedTracks() {
-    return this.createResponse();
+  /**
+   * 추천곡 자동재생 (반복: 자동 재생) — 유튜브 믹스에서 아직 안 튼 곡을 고른다.
+   * 빈 목록을 돌려주면 discord-player 는 다른 사이트로 찾으러 가지 않는다 (엉뚱한 곡 방지).
+   */
+  async getRelatedTracks(track, history) {
+    const url = track?.raw?.source ?? track?.url;
+    if (!ytdlp.isYoutube(url)) return this.createResponse(null, []);
+    try {
+      const played = new Set((history?.tracks?.toArray?.() ?? []).map((t) => t.raw?.source ?? t.url));
+      played.add(url);
+      const list = (await ytdlp.related(url)).filter((m) => !played.has(m.url) && !m.live && m.seconds && m.seconds < 15 * 60);
+      const context = { requestedBy: this.context.player.client.user, type: track.queryType };
+      const tracks = list.slice(0, 5).map((m) => {
+        const t = this.makeTrack(m, context);
+        t.raw.related = true;
+        return t;
+      });
+      return this.createResponse(null, tracks);
+    } catch (err) {
+      console.warn(`[음악] 추천곡을 못 찾았습니다 — ${err.message}`);
+      return this.createResponse(null, []);
+    }
   }
 }
 

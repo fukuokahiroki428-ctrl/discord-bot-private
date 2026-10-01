@@ -268,6 +268,17 @@ async function search(query, n = 5) {
   return (data.entries ?? []).filter((e) => e?.id).map(entryOf);
 }
 
+/**
+ * 비슷한 곡들 — 유튜브 "믹스"(RD) 목록에서 가져온다. 추천곡 자동재생에 쓴다.
+ * (시루봇은 Lavalink 로 비슷한 곡을 찾는다. 이 봇은 유튜브가 만들어 주는 믹스를 쓴다)
+ */
+async function related(url, max = 15) {
+  const id = /(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/.exec(String(url))?.[1];
+  if (!id) return [];
+  const data = await flatJson(`https://www.youtube.com/watch?v=${id}&list=RD${id}`, ['--yes-playlist', '--playlist-end', String(max + 1)]);
+  return (data.entries ?? []).filter((e) => e?.id && e.id !== id).map(entryOf);
+}
+
 /** 재생목록의 곡들 (많아도 앞 100곡까지) */
 async function playlist(url, max = 100) {
   const data = await flatJson(url, ['--yes-playlist', '--playlist-end', String(max)]);
@@ -462,6 +473,7 @@ module.exports = {
   info,
   openStream,
   search,
+  related,
   playlist,
   isPlaylist,
   fetchMedia,

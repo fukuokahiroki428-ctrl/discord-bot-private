@@ -7,6 +7,7 @@ const {
 const { getVoiceConnection } = require('../voice');
 const music = require('../features/music');
 const keeper = require('../features/voice-keeper');
+const store = require('../features/music-store');
 
 // 원래는 /음악 안에 있었다. 그런데 디스코드는 하위 명령마다 권한을 따로 줄 수 없어서,
 // /음악 이 모두에게 보이는 이상 관리자 전용인 것들까지 목록에 떴다.
@@ -44,6 +45,27 @@ module.exports = {
               { name: '보통 (볼륨 조절 가능)', value: 'normal' },
             ),
         ),
+    )
+    // 아래 셋은 시루봇(SiruBOT, MIT)의 /설정 (DJ 역할 · 명령어 채널 · 컨트롤러) 을 따른 것
+    .addSubcommand((s) =>
+      s
+        .setName('dj역할')
+        .setDescription('DJ 역할을 정합니다. 정하면 멈춤·반복·볼륨 등은 DJ·관리자·혼자 있는 사람만 씁니다.')
+        .addRoleOption((o) => o.setName('역할').setDescription('비우면 DJ 역할을 풉니다 (모두 쓸 수 있음)')),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('명령채널')
+        .setDescription('음악 명령어를 이 채널에서만 쓰게 합니다.')
+        .addChannelOption((o) =>
+          o.setName('채널').setDescription('비우면 풉니다 (어디서나 씀)').addChannelTypes(ChannelType.GuildText, ChannelType.GuildVoice),
+        ),
+    )
+    .addSubcommand((s) =>
+      s
+        .setName('컨트롤러')
+        .setDescription('곡이 바뀔 때마다 재생 컨트롤러를 채팅에 띄울지 정합니다.')
+        .addBooleanOption((o) => o.setName('켜기').setDescription('켜기 / 끄기').setRequired(true)),
     )
     .addSubcommand((s) => s.setName('확인').setDescription('지금 설정을 봅니다.')),
 
@@ -128,14 +150,51 @@ module.exports = {
       );
     }
 
+    if (sub === 'dj역할') {
+      const role = interaction.options.getRole('역할');
+      store.saveSettings(guildId, { djRoleId: role?.id ?? null });
+      return interaction.reply({
+        content: role
+          ? `🎧 DJ 역할을 ${role} 로 정했습니다.\n멈춤·반복·볼륨·탐색·삭제·이동·섞기·필터·강제 건너뛰기는 DJ 역할·관리자·음성 채널에 혼자 있는 사람만 쓸 수 있습니다.\n건너뛰기는 자기 곡이면 바로, 남의 곡이면 투표로 넘깁니다.`
+          : '🎧 DJ 역할을 풀었습니다. 누구나 모든 음악 명령어를 씁니다.',
+        allowedMentions: { parse: [] },
+      });
+    }
+
+    if (sub === '명령채널') {
+      const channel = interaction.options.getChannel('채널');
+      store.saveSettings(guildId, { textChannelId: channel?.id ?? null });
+      return interaction.reply(
+        channel
+          ? `💬 음악 명령어는 이제 ${channel} 에서만 쓸 수 있습니다. (음악 채널은 언제나 됩니다)`
+          : '💬 명령 채널을 풀었습니다. 어느 채널에서나 음악 명령어를 씁니다.',
+      );
+    }
+
+    if (sub === '컨트롤러') {
+      const on = interaction.options.getBoolean('켜기');
+      store.saveSettings(guildId, { controller: on });
+      return interaction.reply(
+        on
+          ? '🎛️ 곡이 바뀔 때마다 재생 컨트롤러를 띄웁니다.'
+          : '🎛️ 재생 컨트롤러를 띄우지 않습니다. 필요하면 `/음악 컨트롤러` 로 불러오세요. (음악 채널 패널은 그대로 움직입니다)',
+      );
+    }
+
     // 확인
     const stay = keeper.status(interaction.client, guildId);
+    const cfg = store.settings(guildId);
     return interaction.reply({
       content: [
         `음질: ${music.qualityMode(guildId) === 'pure' ? '최고 음질 (볼륨 조절 불가)' : '보통'}`,
         stay.enabled ? `대기 상주: <#${stay.channelId}> — ${keeper.describe(stay)}` : '대기 상주: 꺼짐',
+        `DJ 역할: ${cfg.djRoleId ? `<@&${cfg.djRoleId}>` : '없음 (누구나)'}`,
+        `명령 채널: ${cfg.textChannelId ? `<#${cfg.textChannelId}>` : '어디서나'}`,
+        `재생 컨트롤러: ${cfg.controller ? '켜짐' : '꺼짐'}`,
+        `추천곡 자동재생: ${cfg.related ? '켜짐' : '꺼짐'} (\`/음악 추천곡\`)`,
       ].join('\n'),
       flags: MessageFlags.Ephemeral,
+      allowedMentions: { parse: [] },
     });
   },
 };

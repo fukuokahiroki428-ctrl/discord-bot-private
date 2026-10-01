@@ -69,7 +69,7 @@ function explainYoutube(err) {
  * 무엇을 틀지 정한다. { target, searchEngine, label }
  * onStatus(글) 은 오래 걸릴 때 "…하는 중" 을 알리는 데 쓴다.
  */
-async function resolve(query, { onStatus } = {}) {
+async function resolve(query, { onStatus, platform = 'ytsearch' } = {}) {
   const onUpdate = () => onStatus?.('유튜브가 거부해서 yt-dlp 를 최신으로 갱신하는 중입니다. 30초쯤 걸립니다...');
   const q = String(query ?? '').trim();
   if (!q) throw userError('노래 제목이나 링크를 넣어주세요.');
@@ -106,6 +106,9 @@ async function resolve(query, { onStatus } = {}) {
   const local = library.resolve(q);
   if (local) return { target: local.path, searchEngine: PQ.FILE };
 
+  // 사운드클라우드를 고른 경우 (시루봇 /재생 플랫폼:사운드클라우드)
+  if (platform === 'scsearch') return { target: q, searchEngine: PQ.SOUNDCLOUD_SEARCH };
+
   // 유튜브에서 찾기
   try {
     const [hit] = await ytdlp.search(q, 1);
@@ -122,9 +125,10 @@ async function resolve(query, { onStatus } = {}) {
 /**
  * 신청 처리. { track, playlist, added } 를 돌려주거나, 사용자에게 보여줄 오류(err.user)를 던진다.
  */
-async function request({ guild, member, textChannel, user, query, onStatus }) {
+async function request({ guild, member, textChannel, user, query, onStatus, platform, prepared }) {
   const voiceChannel = voiceChannelFor(guild, member);
-  const { target, searchEngine } = await resolve(query, { onStatus });
+  // prepared: 즐겨찾기·플레이리스트처럼 곡 목록을 이미 가진 경우 ({ target, searchEngine })
+  const { target, searchEngine } = prepared ?? (await resolve(query, { onStatus, platform }));
 
   // 대기 상주가 켜져 있으면 곡이 끝나거나 사람이 없어도 나가지 않는다
   const staying = Boolean(keeper.get(guild.id));
@@ -144,7 +148,13 @@ async function request({ guild, member, textChannel, user, query, onStatus }) {
       },
       requestedBy: user,
     });
-    return { track, playlist: searchResult?.playlist ?? null, added: searchResult?.tracks.length ?? 1 };
+    return {
+      track,
+      playlist: searchResult?.playlist ?? null,
+      added: searchResult?.tracks.length ?? 1,
+      guildId: guild.id,
+      queue: music.getQueue(guild.id),
+    };
   } catch (err) {
     console.error(`[음악] 재생 실패 (${query}) — ${err.message}`);
     const message = String(err.message || err);
@@ -159,4 +169,52 @@ async function request({ guild, member, textChannel, user, query, onStatus }) {
   }
 }
 
-module.exports = { request, resolve, voiceChannelFor, isUrl, userError };
+/**
+ * 음악 명령 채널이 정해져 있으면 그 채널에서만 (시루봇 TextChannelAllowed).
+ * 음악 채널(/음악채널)은 언제나 된다.
+ */
+function textChannelAllowed(guild, channelId) {
+  const { textChannelId } = require('./music-store').settings(guild.id);
+  if (!textChannelId || textChannelId === channelId) return null;
+  if (require('./music-ui').channelCfg(guild.id).channelId === channelId) return null;
+  if (!guild.channels.cache.has(textChannelId)) return null; // 지워진 채널이면 막지 않는다
+  return `🚫 음악 명령어는 <#${textChannelId}> 에서만 사용할 수 있어요.`;
+}
+
+/** 저장해 둔 곡 목록(즐겨찾기·플레이리스트)을 신청할 수 있는 모양으로 */
+function prepareList(title, rows) {
+  const list = require('./music-store').asList(title, rows);
+  const key = `list:saved:${Date.now()}:${Math.random()}`;
+  prefetch(key, { list });
+  return { target: key, searchEngine: EXT };
+}
+
+/** 저장해 둔 곡 하나를 신청할 수 있는 모양으로 */
+function prepareOne(row) {
+  const meta = { title: row.title, seconds: row.seconds || 0, uploader: row.author || '알 수 없음', site: 'Youtube', thumbnail: row.thumbnail, url: row.url, live: false };
+  prefetch(row.url, { meta });
+  return { target: row.url, searchEngine: EXT };
+}
+
+/**
+ * 검색어·링크 하나를 저장할 곡 정보로 바꾼다 (즐겨찾기·플레이리스트에 담을 때).
+ * { url, title, author, seconds, thumbnail }
+ */
+async function findOne(query) {
+  const q = String(query ?? '').trim();
+  if (!q) throw userError('노래 제목이나 링크를 넣어주세요.');
+  try {
+    if (isUrl(q)) {
+      if (ytdlp.isPlaylist(q)) throw userError('재생목록 링크 말고 곡 하나의 링크를 넣어주세요.');
+      const m = await ytdlp.info(q);
+      return { url: m.url, title: m.title, author: m.uploader, seconds: m.seconds, thumbnail: m.thumbnail };
+    }
+    const [hit] = await ytdlp.search(q, 1);
+    if (!hit) throw userError(`검색 결과가 없어요: \`${q}\``);
+    return { url: hit.url, title: hit.title, author: hit.uploader, seconds: hit.seconds, thumbnail: hit.thumbnail };
+  } catch (err) {
+    throw explainYoutube(err);
+  }
+}
+
+module.exports = { request, resolve, voiceChannelFor, isUrl, userError, textChannelAllowed, prepareList, prepareOne, findOne };

@@ -1,344 +1,438 @@
-// 음악 재생 화면 (국내 음악봇 — 노래하는하리보·노래봇 같은 모양).
+// 음악 화면 다루기 — 시루봇(SiruBOT, MIT)의 player/playerNotifier.ts 와
+// interaction-handlers/controller*.ts · queuePagination · filter* · managers/voteSkip.ts 를 옮겨 왔다.
+//   https://github.com/mochilabs/SiruBOT  (저작권 표시: assets/siru/LICENSE)
 //
-//   재생 패널 — 큰 앨범 그림, 곡 제목, 진행 막대, 요청자, 다음 곡, 버튼
-//     ⏮ 이전 · ⏯ 멈춤/재생 · ⏭ 건너뛰기 · ⏹ 정지
-//     🔀 섞기 · 🔁 반복 · 🔉 볼륨- · 🔊 볼륨+ · 📜 대기열
-//   음악 채널 — /음악채널 설정 으로 만든 채널에는 패널이 늘 맨 위에 있고,
-//     그 채널에 노래 제목이나 링크를 치면 바로 틀어준다 (친 글은 지워서 채널을 깨끗하게 둔다)
-//
-// 음악 채널이 없는 서버는 곡이 시작될 때 명령을 친 채널에 패널을 올리고, 이전 패널은 지운다.
-const {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  ChannelType,
-  EmbedBuilder,
-  MessageFlags,
-  PermissionFlagsBits,
-  StringSelectMenuBuilder,
-} = require('discord.js');
+//   곡이 시작되면 컨트롤러(재생 화면)를 새로 올리고 지난 것은 지운다.
+//   컨트롤러가 이미 채널 맨 아래에 있으면 새로 올리지 않고 고친다.
+//   멈춤·대기열 변화 등은 0.3초 모았다가 한 번에 고친다. 재생 중에는 10초마다 진행 막대를 고친다.
+//   재생이 끝나면 컨트롤러를 지운다.
+// 이 봇에만 있는 "음악 채널"(/음악채널) 은 그대로 둔다 — 그 채널에서는 컨트롤러가 늘 붙어 있다.
+const { ChannelType, MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { QueueRepeatMode } = require('discord-player');
 const kv = require('./guild-kv');
+const views = require('./music-views');
+const store = require('./music-store');
 
-const PREFIX = 'mui';
+const PREFIX = views.PREFIX;
 const FEATURE = 'musicchannel';
-const COLOR = 0xff6b9d;
-const REFRESH_MS = 15_000;
-const REPEAT_LABEL = { 0: '반복 꺼짐', 1: '🔂 한 곡 반복', 2: '🔁 전체 반복', 3: '♾️ 자동 재생' };
-
-const panels = new Map(); // guildId -> { message, timer }
+const CH_DEFAULTS = { channelId: null, messageId: null };
+const DEBOUNCE_MS = 300;
+const REFRESH_MS = 10_000;
 
 const music = () => require('./music');
+/** guildId -> { message, fixed, page, selected, debounce, refresh } */
+const states = new Map();
+
+function state(guildId) {
+  let s = states.get(guildId);
+  if (!s) states.set(guildId, (s = { message: null, fixed: false, page: 1, selected: null, debounce: null, refresh: null }));
+  return s;
+}
 
 function channelCfg(guildId) {
-  return kv.get(guildId, FEATURE, { channelId: null, messageId: null });
+  return kv.get(guildId, FEATURE, CH_DEFAULTS);
 }
 
-function isMusicChannel(message) {
-  const cfg = channelCfg(message.guild.id);
-  return cfg.channelId === message.channel.id;
+function payload(queue) {
+  return views.V2(views.controllerView(queue, state(queue.guild.id), queue.guild.client));
 }
 
-function fmtMs(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = String(s % 60).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
-}
-
-function bar(queue) {
-  const ts = queue.node.getTimestamp();
-  if (!ts || !ts.total.value) return '`🔴 실시간`';
-  const len = 18;
-  const pos = Math.min(len - 1, Math.floor((ts.current.value / ts.total.value) * len));
-  const line = '━'.repeat(pos) + '⬤' + '─'.repeat(len - pos - 1);
-  return `\`${fmtMs(ts.current.value)}\` ${line} \`${fmtMs(ts.total.value)}\``;
-}
-
-function playingEmbed(queue) {
-  const t = queue.currentTrack;
-  const next = queue.tracks.toArray();
-  const total = next.reduce((a, x) => a + (x.durationMS || 0), 0);
-  const volume = queue.options.disableVolume ? 100 : (queue.node.volume ?? 100);
-  const embed = new EmbedBuilder()
-    .setColor(COLOR)
-    .setAuthor({ name: queue.node.isPaused() ? '⏸️ 일시정지' : '🎶 지금 재생 중' })
-    .setTitle(t.title.slice(0, 256))
-    .setURL(/^https?:/.test(t.url) ? t.url : null)
-    .setDescription(
-      [
-        bar(queue),
-        '',
-        `👤 ${t.author ?? '알 수 없음'}  ·  🙋 ${t.requestedBy ?? '알 수 없음'}`,
-      ].join('\n'),
-    )
-    .addFields(
-      {
-        name: `📜 다음 곡 (${next.length}곡${total ? ` · ${fmtMs(total)}` : ''})`,
-        value: next.length
-          ? next.slice(0, 5).map((x, i) => `\`${i + 1}.\` ${x.title.slice(0, 60)} \`${x.duration}\``).join('\n') +
-            (next.length > 5 ? `\n… 외 ${next.length - 5}곡` : '')
-          : '없음 — 채팅에 곡을 더 신청해보세요',
-      },
-      { name: '🔁 반복', value: REPEAT_LABEL[queue.repeatMode] ?? '반복 꺼짐', inline: true },
-      { name: '🔊 볼륨', value: `${volume}%${queue.options.disableVolume ? ' (원본 음질)' : ''}`, inline: true },
-      { name: '🔈 채널', value: queue.channel ? `${queue.channel}` : '-', inline: true },
-    )
-    .setFooter({ text: '버튼은 봇과 같은 음성 채널에 있는 사람만 누를 수 있습니다' });
-  if (t.thumbnail && /^https?:/.test(t.thumbnail)) embed.setImage(t.thumbnail);
-  return embed;
-}
-
-function idleEmbed(guild) {
-  return new EmbedBuilder()
-    .setColor(0x2b2d31)
-    .setAuthor({ name: '🎵 음악 채널' })
-    .setTitle('지금은 재생 중인 곡이 없습니다')
-    .setDescription(
-      [
-        '**이 채널에 노래 제목이나 링크를 입력하세요.**',
-        '',
-        '`아이유 좋은날` 처럼 제목만 쳐도 유튜브에서 찾아 바로 틉니다.',
-        '유튜브 링크 · 재생목록 링크 · 사운드클라우드도 됩니다.',
-        '',
-        '먼저 음성 채널에 들어가 있어야 합니다.',
-      ].join('\n'),
-    )
-    .setThumbnail(guild.iconURL({ size: 256 }) ?? null)
-    .setFooter({ text: `${guild.name} · /검색 으로 골라서 틀 수도 있습니다` });
-}
-
-function buttons(queue) {
-  const idle = !queue?.currentTrack;
-  const b = (id, emoji, style = ButtonStyle.Secondary, disabled = idle) =>
-    new ButtonBuilder().setCustomId(`${PREFIX}:${id}`).setEmoji(emoji).setStyle(style).setDisabled(disabled);
-  const paused = queue?.node.isPaused();
-  return [
-    new ActionRowBuilder().addComponents(
-      b('prev', '⏮️', ButtonStyle.Secondary, idle || !queue.history.previousTrack),
-      b('pause', paused ? '▶️' : '⏸️', ButtonStyle.Primary),
-      b('skip', '⏭️'),
-      b('stop', '⏹️', ButtonStyle.Danger),
-    ),
-    new ActionRowBuilder().addComponents(
-      b('shuffle', '🔀', ButtonStyle.Secondary, idle || (queue?.tracks.size ?? 0) < 2),
-      b('repeat', queue?.repeatMode ? '🔁' : '➡️', queue?.repeatMode ? ButtonStyle.Success : ButtonStyle.Secondary),
-      b('voldown', '🔉'),
-      b('volup', '🔊'),
-      b('queue', '📜'),
-    ),
-  ];
-}
-
-function view(queue, guild) {
-  return queue?.currentTrack
-    ? { content: '', embeds: [playingEmbed(queue)], components: buttons(queue) }
-    : { content: '', embeds: [idleEmbed(guild)], components: buttons(null) };
-}
-
-// ── 패널 올리기 · 고치기 ─────────────────────────────────────
-
-async function musicChannelMessage(guild) {
+// ── 음악 채널 고정 패널 ────────────────────────────────────
+async function fixedMessage(guild, view) {
   const cfg = channelCfg(guild.id);
   if (!cfg.channelId) return null;
   const channel = guild.channels.cache.get(cfg.channelId);
   if (!channel?.isTextBased()) return null;
   let msg = cfg.messageId ? await channel.messages.fetch(cfg.messageId).catch(() => null) : null;
+  // 예전 판(임베드) 패널은 새 화면으로 고칠 수 없어 지우고 새로 올린다
+  if (msg && !msg.flags.has(MessageFlags.IsComponentsV2)) {
+    await msg.delete().catch(() => {});
+    msg = null;
+  }
+  if (msg && view) {
+    const ok = await msg.edit(view).then(() => true).catch(() => false);
+    if (ok) return msg;
+    await msg.delete().catch(() => {});
+    msg = null;
+  }
   if (!msg) {
-    msg = await channel.send(view(music().getQueue(guild.id), guild)).catch(() => null);
-    if (msg) kv.set(guild.id, FEATURE, { messageId: msg.id }, { channelId: null, messageId: null });
+    msg = await channel.send(view ?? views.V2(views.idleView(guild))).catch((err) => {
+      console.warn(`[음악] 음악 채널 패널을 못 올렸습니다: ${err.message}`);
+      return null;
+    });
+    if (msg) kv.set(guild.id, FEATURE, { messageId: msg.id }, CH_DEFAULTS);
   }
   return msg;
 }
 
-function arm(guildId) {
-  const p = panels.get(guildId);
-  if (!p || p.timer) return;
-  p.timer = setInterval(() => refresh(guildId).catch(() => {}), REFRESH_MS);
-  p.timer.unref?.();
+// ── 컨트롤러 (playerNotifier.ts) ─────────────────────────────
+function clearTimers(s) {
+  clearTimeout(s.debounce);
+  clearInterval(s.refresh);
+  s.debounce = null;
+  s.refresh = null;
 }
 
-function disarm(guildId) {
-  const p = panels.get(guildId);
-  if (p?.timer) clearInterval(p.timer);
-  if (p) p.timer = null;
+async function deleteController(guildId) {
+  const s = state(guildId);
+  clearTimers(s);
+  const msg = s.message;
+  s.message = null;
+  if (msg && !s.fixed) await msg.delete().catch(() => {});
 }
 
-/** 곡이 시작될 때: 패널을 새로 (음악 채널이면 고정 패널을 고친다) */
-async function show(queue) {
+function armRefresh(queue) {
+  const s = state(queue.guild.id);
+  if (s.refresh) return;
+  s.refresh = setInterval(() => {
+    const q = music().getQueue(queue.guild.id);
+    if (!q?.currentTrack || q.node.isPaused()) return;
+    update(queue.guild.id);
+  }, REFRESH_MS);
+  s.refresh.unref?.();
+}
+
+/** 곡이 시작될 때 (onTrackStart) */
+async function onTrackStart(queue) {
   const guild = queue.guild;
-  const old = panels.get(guild.id);
-  const fixed = await musicChannelMessage(guild);
-  if (fixed) {
-    await fixed.edit(view(queue, guild)).catch(() => {});
-    panels.set(guild.id, { message: fixed, timer: old?.timer ?? null, fixed: true });
-  } else {
-    const channel = queue.metadata?.channel;
-    if (!channel?.isTextBased?.()) return;
-    // 지난 패널은 지워서 채팅이 패널로 도배되지 않게 한다
-    if (old?.message && !old.fixed) old.message.delete().catch(() => {});
-    const message = await channel.send(view(queue, guild)).catch(() => null);
-    if (!message) return;
-    panels.set(guild.id, { message, timer: old?.timer ?? null, fixed: false });
+  const s = state(guild.id);
+  s.page = 1;
+  s.selected = null;
+
+  // 음악 채널이 있으면 그 채널의 고정 패널을 고친다
+  if (channelCfg(guild.id).channelId) {
+    const msg = await fixedMessage(guild, payload(queue));
+    if (msg) {
+      s.message = msg;
+      s.fixed = true;
+      armRefresh(queue);
+      return;
+    }
   }
-  arm(guild.id);
-}
+  s.fixed = false;
+  if (!store.settings(guild.id).controller) return;
 
-/** 대기열이 바뀌거나 버튼을 눌렀을 때: 있는 패널만 고친다 */
-async function refresh(guildId) {
-  const p = panels.get(guildId);
-  if (!p?.message) return;
-  const queue = music().getQueue(guildId);
-  if (!queue?.currentTrack) return;
-  await p.message.edit(view(queue, p.message.guild)).catch(() => {});
-}
-
-/** 재생이 끝났을 때 */
-async function idle(guild, note) {
-  disarm(guild.id);
-  const p = panels.get(guild.id);
-  const fixed = await musicChannelMessage(guild);
-  if (fixed) {
-    await fixed.edit(view(null, guild)).catch(() => {});
-  } else if (p?.message) {
-    await p.message
-      .edit({
-        embeds: [new EmbedBuilder().setColor(0x2b2d31).setDescription(note ?? '⏹️ 재생이 끝났습니다.')],
-        components: [],
-      })
-      .catch(() => {});
+  const channel = queue.metadata?.channel;
+  if (!channel?.isSendable?.()) return;
+  // 컨트롤러가 이미 채널 맨 아래면 새로 올리지 않고 고친다
+  if (s.message && s.message.channelId === channel.id && channel.lastMessageId === s.message.id) {
+    update(guild.id);
+    armRefresh(queue);
+    return;
   }
-  panels.delete(guild.id);
+  await deleteController(guild.id);
+  const msg = await channel
+    .send({ ...payload(queue), flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications })
+    .catch((err) => {
+      console.warn(`[음악] 컨트롤러를 못 올렸습니다: ${err.message}`);
+      return null;
+    });
+  if (!msg) return;
+  s.message = msg;
+  armRefresh(queue);
 }
 
-// ── 버튼 ─────────────────────────────────────────────────
+/** 바뀐 것을 0.3초 모았다가 한 번에 고친다 (updateController) */
+function update(guildId) {
+  const s = state(guildId);
+  clearTimeout(s.debounce);
+  s.debounce = setTimeout(async () => {
+    s.debounce = null;
+    const queue = music().getQueue(guildId);
+    if (!s.message || !queue?.currentTrack) return;
+    await s.message.edit(payload(queue)).catch((err) => {
+      if (err.code === 10008) s.message = null; // 누가 지웠다
+    });
+  }, DEBOUNCE_MS);
+}
+
+/** 재생이 끝나거나 멈췄을 때 (onPlayerDestroy) */
+async function onDestroy(guild) {
+  const s = state(guild.id);
+  clearTimers(s);
+  if (s.fixed) {
+    await fixedMessage(guild, views.V2(views.idleView(guild)));
+    s.message = null;
+    return;
+  }
+  await deleteController(guild.id);
+}
+
+/** 지금 컨트롤러를 맨 아래로 다시 올린다 (/음악 현재곡 의 "컨트롤러 다시") */
+async function resend(queue, channel) {
+  const s = state(queue.guild.id);
+  if (s.fixed) return update(queue.guild.id);
+  await deleteController(queue.guild.id);
+  const msg = await channel.send({ ...payload(queue), flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications }).catch(() => null);
+  if (msg) {
+    s.message = msg;
+    armRefresh(queue);
+  }
+}
+
+// ── 버튼 · 고르기 (controllerButton.ts · controllerSelectMenu.ts …) ────
+const DJ_COMMANDS = new Set(['pause', 'resume', 'prev', 'next', 'repeat']);
+const DJ_QUEUE_SUBS = new Set(['remove', 'jumpTo']);
+const err = (interaction, msg) => interaction.reply(views.V2(views.errorView(msg), { ephemeral: true }));
+
+function sameVoice(interaction, queue) {
+  const vc = interaction.member?.voice?.channel;
+  return Boolean(vc && (!queue || vc.id === queue.channel?.id));
+}
 
 async function handleButton(interaction) {
-  const [, action] = interaction.customId.split(':');
+  const [, command, sub, a, b] = interaction.customId.split(':');
   const queue = music().getQueue(interaction.guild.id);
-  const hidden = { flags: MessageFlags.Ephemeral };
 
-  if (action === 'queue') {
-    if (!queue?.currentTrack) return interaction.reply({ content: '재생 중인 곡이 없습니다.', ...hidden });
-    const list = queue.tracks.toArray();
-    return interaction.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(COLOR)
-          .setTitle(`📜 대기열 (${list.length}곡)`)
-          .setDescription(
-            `**▶ ${queue.currentTrack.title}** \`${queue.currentTrack.duration}\`\n\n` +
-              (list.length
-                ? list.slice(0, 20).map((t, i) => `\`${i + 1}.\` ${t.title.slice(0, 70)} \`${t.duration}\` · ${t.requestedBy ?? ''}`).join('\n') +
-                  (list.length > 20 ? `\n… 외 ${list.length - 20}곡` : '')
-                : '다음 곡이 없습니다.'),
-          ),
-      ],
-      ...hidden,
-    });
+  if (command === 'qpage') return queuePage(interaction, queue, sub, a);
+  if (command === 'vote') return vote(interaction, queue);
+  if (command === 'filter') return filterButton(interaction, queue, sub);
+
+  if (!sameVoice(interaction, queue)) return err(interaction, '🔇 봇과 같은 음성 채널에 있어야 사용할 수 있어요.');
+  const needsDJ = DJ_COMMANDS.has(command) || (command === 'queue' && DJ_QUEUE_SUBS.has(sub));
+  if (needsDJ && !store.isDJOrAlone(interaction.member)) {
+    return err(interaction, '🔇 이 버튼은 DJ 역할이 있거나 채널에 혼자 있을 때만 사용 가능해요.');
   }
+  if (!queue?.currentTrack) return err(interaction, '❌ 현재 재생 중인 플레이어가 없어요.');
+  const s = state(interaction.guild.id);
 
-  if (!queue?.currentTrack) return interaction.reply({ content: '재생 중인 곡이 없습니다.', ...hidden });
-  if (interaction.member.voice?.channelId !== queue.channel?.id) {
-    return interaction.reply({ content: `봇과 같은 음성 채널(${queue.channel})에 있어야 누를 수 있습니다.`, ...hidden });
-  }
-
-  let note = null;
-  switch (action) {
+  switch (command) {
     case 'pause':
-      if (queue.node.isPaused()) queue.node.resume();
-      else queue.node.pause();
+      queue.node.pause();
       break;
-    case 'skip':
-      note = `⏭️ ${interaction.user} 님이 **${queue.currentTrack.title}** 을(를) 건너뛰었습니다.`;
-      queue.node.skip();
-      break;
-    case 'prev':
-      if (queue.history.previousTrack) await queue.history.back();
-      break;
-    case 'stop': {
-      const keeper = require('./voice-keeper');
-      const stay = keeper.get(interaction.guild.id);
-      queue.delete();
-      if (stay) keeper.connect(interaction.client, interaction.guild.id, stay.channel_id).catch(() => {});
-      await interaction.deferUpdate().catch(() => {});
-      return idle(interaction.guild, `⏹️ ${interaction.user} 님이 재생을 멈췄습니다.`);
-    }
-    case 'shuffle':
-      queue.tracks.shuffle();
+    case 'resume':
+      queue.node.resume();
       break;
     case 'repeat': {
-      const order = [QueueRepeatMode.OFF, QueueRepeatMode.TRACK, QueueRepeatMode.QUEUE, QueueRepeatMode.AUTOPLAY];
-      queue.setRepeatMode(order[(order.indexOf(queue.repeatMode) + 1) % order.length]);
+      const mode = { off: QueueRepeatMode.OFF, queue: QueueRepeatMode.QUEUE, track: QueueRepeatMode.TRACK }[sub] ?? QueueRepeatMode.OFF;
+      queue.setRepeatMode(mode);
       break;
     }
-    case 'voldown':
-    case 'volup': {
-      const now = music().volumeOf(interaction.guild.id);
-      try {
-        await music().changeVolume(interaction.guild.id, now + (action === 'volup' ? 10 : -10));
-      } catch (err) {
-        return interaction.reply({ content: err.message, ...hidden });
+    case 'prev':
+      if (!queue.history.previousTrack) return err(interaction, '❌ 이전에 재생한 곡이 없어요.');
+      await queue.history.back();
+      s.page = 1;
+      break;
+    case 'next':
+      if (queue.tracks.size === 0 && queue.repeatMode !== QueueRepeatMode.AUTOPLAY) return err(interaction, '❌ 대기열에 곡이 없어요.');
+      queue.node.skip();
+      s.page = 1;
+      break;
+    case 'queue': {
+      const size = queue.tracks.size;
+      const pages = Math.ceil(size / views.QUEUE_PAGE_CHUNK_SIZE);
+      if (sub === 'prev') {
+        if (s.page <= 1) return err(interaction, '❌ 이미 첫 번째 페이지에요.');
+        s.page -= 1;
+        s.selected = null;
+      } else if (sub === 'next') {
+        if (s.page >= pages) return err(interaction, '❌ 이미 마지막 페이지에요.');
+        s.page += 1;
+        s.selected = null;
+      } else if (sub === 'remove' || sub === 'jumpTo') {
+        const index = s.selected ?? (s.page - 1) * views.QUEUE_PAGE_CHUNK_SIZE;
+        if (index < 0 || index >= size) return err(interaction, sub === 'remove' ? '❌ 제거할 곡이 없어요.' : '❌ 이동할 곡이 없어요.');
+        if (sub === 'remove') {
+          queue.removeTrack(index);
+          const newPages = Math.ceil(queue.tracks.size / views.QUEUE_PAGE_CHUNK_SIZE);
+          if (s.page > newPages && newPages > 0) s.page = newPages;
+        } else {
+          queue.node.skipTo(index);
+          s.page = 1;
+        }
+        s.selected = null;
+      } else {
+        return err(interaction, '❌ 알 수 없는 큐 명령어입니다.');
       }
       break;
     }
     default:
-      return interaction.reply({ content: '모르는 버튼입니다.', ...hidden });
+      return err(interaction, `🛠️ 알 수 없는 버튼 명령어입니다. (${command})`);
   }
+  return interaction.update(payload(queue)).catch(() => {});
+}
 
-  // 건너뛰기는 곧 다음 곡 패널이 새로 뜨므로 지금 것만 고쳐 둔다
-  await interaction.update(view(queue, interaction.guild)).catch(() => {});
-  if (note && !panels.get(interaction.guild.id)?.fixed) {
-    interaction.channel?.send({ content: note, allowedMentions: { parse: [] } }).then((m) => setTimeout(() => m.delete().catch(() => {}), 8000)).catch(() => {});
+async function handleSelect(interaction) {
+  const [, command, sub] = interaction.customId.split(':');
+  if (command === 'pick') return pick(interaction);
+  const queue = music().getQueue(interaction.guild.id);
+  if (command === 'filter') return filterSelect(interaction, queue);
+  if (command !== 'queue' || sub !== 'select') return;
+
+  if (!sameVoice(interaction, queue)) return err(interaction, '🔇 봇과 같은 음성 채널에 있어야 사용할 수 있어요.');
+  if (!store.isDJOrAlone(interaction.member)) return err(interaction, '🔇 이 버튼은 DJ 역할이 있거나 채널에 혼자 있을 때만 사용 가능해요.');
+  if (!queue?.currentTrack) return err(interaction, '❌ 현재 재생 중인 플레이어가 없어요.');
+  const index = parseInt(interaction.values[0], 10) - 1;
+  if (Number.isNaN(index) || index < 0 || index >= queue.tracks.size) return err(interaction, '❌ 유효하지 않은 트랙 번호에요.');
+  state(interaction.guild.id).selected = index;
+  return interaction.update(payload(queue)).catch(() => {});
+}
+
+// ── /음악 대기열 넘기기 (queuePagination.ts) ──────────────────
+async function queuePage(interaction, queue, authorId, page) {
+  if (authorId === 'indicator') return interaction.deferUpdate();
+  if (interaction.user.id !== authorId) return err(interaction, '❌ 명령어를 실행한 사람만 페이지를 넘길 수 있어요.');
+  if (!queue?.currentTrack || queue.tracks.size === 0) return interaction.update(views.V2(views.queueEmpty()));
+  return interaction.update(views.V2(views.queueList(queue, Number(page) || 1, authorId)));
+}
+
+// ── 필터 (filterSelectMenu.ts · filterButton.ts) ──────────────
+async function applyFilters(queue, names) {
+  await queue.filters.ffmpeg.setFilters(names);
+}
+
+async function filterSelect(interaction, queue) {
+  if (!sameVoice(interaction, queue)) return err(interaction, '🔇 봇과 같은 음성 채널에 있어야 사용할 수 있어요.');
+  if (!queue?.currentTrack) return err(interaction, '❌ 현재 재생 중인 플레이어가 없어요.');
+  await interaction.deferUpdate();
+  await applyFilters(queue, interaction.values);
+  await interaction.editReply(views.V2(views.filterView(queue.filters.ffmpeg.filters))).catch(() => {});
+  update(interaction.guild.id);
+}
+
+async function filterButton(interaction, queue, sub) {
+  if (sub !== 'reset') return;
+  if (!sameVoice(interaction, queue)) return err(interaction, '🔇 봇과 같은 음성 채널에 있어야 사용할 수 있어요.');
+  if (!queue?.currentTrack) return err(interaction, '❌ 현재 재생 중인 플레이어가 없어요.');
+  await interaction.deferUpdate();
+  await applyFilters(queue, []);
+  await interaction.editReply(views.V2(views.filterView([]))).catch(() => {});
+  update(interaction.guild.id);
+}
+
+// ── 투표 건너뛰기 (managers/voteSkip.ts) ──────────────────────
+const votes = new Map(); // guildId -> { trackId, users, required, message, timer, track, next }
+
+async function startVoteSkip(interaction, queue) {
+  const vc = queue.channel;
+  const listeners = vc.members.filter((m) => !m.user.bot);
+  const v = {
+    trackId: queue.currentTrack.id,
+    users: new Set([interaction.user.id]),
+    required: Math.ceil(listeners.size / 2),
+    track: queue.currentTrack,
+    next: queue.tracks.at(0) ?? null,
+    message: null,
+    timer: null,
+  };
+  if (v.users.size >= v.required) {
+    queue.node.skip();
+    return interaction.reply(views.V2(views.trackSkippedByVote(v.track, v.users.size)));
   }
+  const old = votes.get(interaction.guild.id);
+  if (old) clearTimeout(old.timer);
+  votes.set(interaction.guild.id, v);
+  const res = await interaction.reply({ ...views.V2(views.voteSkip({ requiredVotes: v.required, voteUsers: v.users, trackToSkip: v.track, nextTrack: v.next })), withResponse: true });
+  v.message = res?.resource?.message ?? null;
+  armVoteTimer(interaction.guild.id, v);
+}
+
+function armVoteTimer(guildId, v) {
+  clearTimeout(v.timer);
+  v.timer = setTimeout(() => {
+    if (votes.get(guildId) !== v) return;
+    votes.delete(guildId);
+    v.message?.edit(views.V2(views.voteSkipTimeout(v.required, v.users.size))).catch(() => {});
+  }, 30_000);
+  v.timer.unref?.();
+}
+
+async function vote(interaction, queue) {
+  const v = votes.get(interaction.guild.id);
+  if (!v) return interaction.update(views.V2(views.alreadySkipped())).catch(() => {});
+  if (!queue?.currentTrack || queue.currentTrack.id !== v.trackId) {
+    votes.delete(interaction.guild.id);
+    clearTimeout(v.timer);
+    return interaction.update(views.V2(views.alreadySkipped())).catch(() => {});
+  }
+  if (!sameVoice(interaction, queue)) return err(interaction, '🔇 봇과 같은 음성 채널에 있어야 투표할 수 있어요.');
+  if (v.users.has(interaction.user.id)) return err(interaction, '❌ 이미 투표했어요.');
+  v.users.add(interaction.user.id);
+  if (v.users.size >= v.required) {
+    votes.delete(interaction.guild.id);
+    clearTimeout(v.timer);
+    queue.node.skip();
+    return interaction.update(views.V2(views.trackSkippedByVote(v.track, v.users.size))).catch(() => {});
+  }
+  armVoteTimer(interaction.guild.id, v);
+  return interaction.update(views.V2(views.voteSkip({ requiredVotes: v.required, voteUsers: v.users, trackToSkip: v.track, nextTrack: v.next }))).catch(() => {});
 }
 
 // ── /검색 결과 고르기 ───────────────────────────────────────
-
 function searchMenu(results) {
+  const { ActionRowBuilder, StringSelectMenuBuilder } = require('discord.js');
+  const fmt = require('./music-format');
   return new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
       .setCustomId(`${PREFIX}:pick`)
-      .setPlaceholder('틀 곡을 고르세요')
+      .setPlaceholder('재생할 곡을 골라주세요')
       .addOptions(
         results.map((r, i) => ({
           label: `${i + 1}. ${r.title}`.slice(0, 100),
-          description: `${r.uploader} · ${r.live ? '실시간' : fmtMs(r.seconds * 1000)}`.slice(0, 100),
+          description: `${r.uploader} · ${r.live ? 'LIVE' : fmt.formatTime(r.seconds)}`.slice(0, 100),
           value: r.url.slice(0, 100),
         })),
       ),
   );
 }
 
-async function handleSelect(interaction) {
-  const url = interaction.values[0];
-  await interaction.update({ content: '🔎 틀 준비 중...', components: [] });
+async function pick(interaction) {
+  await interaction.update(views.V2(views.text('🔎 재생 준비 중이에요...')));
   try {
     const r = await require('./music-play').request({
       guild: interaction.guild,
       member: interaction.member,
       textChannel: interaction.channel,
       user: interaction.user,
-      query: url,
+      query: interaction.values[0],
     });
-    await interaction.editReply(`✅ 대기열에 넣었습니다: **${r.track.title}**`);
-  } catch (err) {
-    await interaction.editReply(err.user ? err.message : `실패했습니다: ${err.message}`);
+    await interaction.editReply(addedView(r));
+  } catch (e) {
+    await interaction.editReply(views.V2(views.errorView(`❌ ${e.user ? e.message : `실패했어요: ${e.message}`}`)));
   }
 }
 
-// ── 음악 채널에 친 글 ───────────────────────────────────────
+/**
+ * 저장해 둔 곡들(즐겨찾기·플레이리스트)을 신청한다. 한 곡이면 그 곡만, 여러 곡이면 재생목록처럼 한꺼번에.
+ * 응답은 이미 미뤄둔(deferReply) 상태여야 한다.
+ */
+async function playRows(interaction, title, rows) {
+  const musicPlay = require('./music-play');
+  try {
+    const r = await musicPlay.request({
+      guild: interaction.guild,
+      member: interaction.member,
+      textChannel: interaction.channel,
+      user: interaction.user,
+      query: title,
+      prepared: rows.length === 1 ? musicPlay.prepareOne(rows[0]) : musicPlay.prepareList(title, rows),
+    });
+    return interaction.editReply(addedView(r));
+  } catch (e) {
+    return interaction.editReply(views.V2(views.errorView(`❌ ${e.user ? e.message : `재생에 실패했어요: ${String(e.message).slice(0, 300)}`}`)));
+  }
+}
 
+/** 신청 결과 화면 (trackAdded / playlistQueued) */
+function addedView(r) {
+  if (r.playlist) return views.V2(views.playlistQueued({ title: r.playlist.title, tracks: r.playlist.tracks ?? [] }));
+  const queue = music().getQueue(r.track.guild?.id ?? r.guildId);
+  const position = queue ? queue.tracks.toArray().findIndex((t) => t.id === r.track.id) + 1 : 0;
+  const queued = position > 0;
+  const totalDuration = queue ? queue.tracks.toArray().slice(0, Math.max(0, position - 1)).reduce((a, t) => a + (t.durationMS || 0), 0) + (queue.currentTrack?.durationMS || 0) : 0;
+  return views.V2(views.trackAdded({ track: r.track, queued, position, totalDuration }));
+}
+
+// ── 음악 채널에 친 글 ───────────────────────────────────────
 const busy = new Set();
 
-/** 음악 채널에 올라온 글이면 신청으로 처리하고 true */
 async function onMessage(message) {
-  if (!message.guild || message.author.bot || !isMusicChannel(message)) return false;
+  if (!message.guild || message.author.bot) return false;
+  if (channelCfg(message.guild.id).channelId !== message.channel.id) return false;
   const query = message.content.trim();
   const del = () => message.delete().catch(() => {});
-  const temp = async (text, ms = 6000) => {
-    const m = await message.channel.send({ content: text, allowedMentions: { users: [message.author.id] } }).catch(() => null);
+  const temp = async (view, ms = 6000) => {
+    const m = await message.channel.send(view).catch(() => null);
     if (m) setTimeout(() => m.delete().catch(() => {}), ms);
   };
   if (!query) {
@@ -347,7 +441,7 @@ async function onMessage(message) {
   }
   if (busy.has(message.author.id)) {
     del();
-    await temp(`${message.author} 앞 신청을 처리하는 중입니다. 잠시만요.`, 4000);
+    await temp(views.V2(views.errorView(`⏳ <@${message.author.id}> 앞 신청을 처리하는 중이에요.`)), 4000);
     return true;
   }
   busy.add(message.author.id);
@@ -360,14 +454,11 @@ async function onMessage(message) {
       user: message.author,
       query,
     });
-    await temp(
-      r.playlist
-        ? `✅ ${message.author} 재생목록 **${r.playlist.title}** 에서 ${r.added}곡을 넣었습니다.`
-        : `✅ ${message.author} **${r.track.title}** 을(를) 넣었습니다.`,
-    );
-    refresh(message.guild.id).catch(() => {});
-  } catch (err) {
-    await temp(`❌ ${message.author} ${err.user ? err.message : `실패했습니다: ${err.message}`}`, 10_000);
+    r.guildId = message.guild.id;
+    await temp(addedView(r));
+    update(message.guild.id);
+  } catch (e) {
+    await temp(views.V2(views.errorView(`❌ <@${message.author.id}> ${e.user ? e.message : `실패했어요: ${e.message}`}`)), 10_000);
   } finally {
     busy.delete(message.author.id);
     del();
@@ -375,15 +466,13 @@ async function onMessage(message) {
   return true;
 }
 
-// ── 음악 채널 만들기 ──────────────────────────────────────
-
 async function setupChannel(guild, channel) {
   let target = channel;
   if (!target) {
     target = await guild.channels.create({
       name: '🎵｜노래-신청',
       type: ChannelType.GuildText,
-      topic: '노래 제목이나 유튜브 링크를 치면 바로 틀어줍니다. 먼저 음성 채널에 들어가세요.',
+      topic: '노래 제목이나 유튜브 링크를 치면 바로 틀어줘요. 먼저 음성 채널에 들어가 주세요.',
       reason: '음악 채널 만들기',
     });
   }
@@ -392,21 +481,22 @@ async function setupChannel(guild, channel) {
     [PermissionFlagsBits.SendMessages, '메시지 보내기'],
     [PermissionFlagsBits.ManageMessages, '메시지 관리 (신청 글 지우기)'],
     [PermissionFlagsBits.EmbedLinks, '링크 첨부'],
-  ].filter(([f]) => !perms?.has(f)).map(([, n]) => n);
-  if (missing.length) throw new Error(`봇에게 ${target} 에서 이 권한이 필요합니다: ${missing.join(', ')}`);
+  ]
+    .filter(([fl]) => !perms?.has(fl))
+    .map(([, n]) => n);
+  if (missing.length) throw new Error(`봇에게 ${target} 에서 이 권한이 필요해요: ${missing.join(', ')}`);
 
   const old = channelCfg(guild.id);
-  if (old.channelId && old.messageId) {
-    const oc = guild.channels.cache.get(old.channelId);
-    oc?.messages?.delete(old.messageId).catch(() => {});
-  }
-  const msg = await target.send(view(music().getQueue(guild.id), guild));
-  kv.set(guild.id, FEATURE, { channelId: target.id, messageId: msg.id }, { channelId: null, messageId: null });
-  const p = panels.get(guild.id);
-  if (p && !p.fixed) p.message.delete().catch(() => {});
-  if (music().getQueue(guild.id)?.currentTrack) {
-    panels.set(guild.id, { message: msg, timer: p?.timer ?? null, fixed: true });
-    arm(guild.id);
+  if (old.channelId && old.messageId) guild.channels.cache.get(old.channelId)?.messages?.delete(old.messageId).catch(() => {});
+  kv.set(guild.id, FEATURE, { channelId: target.id, messageId: null }, CH_DEFAULTS);
+  const queue = music().getQueue(guild.id);
+  const s = state(guild.id);
+  if (!s.fixed) await deleteController(guild.id);
+  const msg = await fixedMessage(guild, queue?.currentTrack ? payload(queue) : views.V2(views.idleView(guild)));
+  if (queue?.currentTrack && msg) {
+    s.message = msg;
+    s.fixed = true;
+    armRefresh(queue);
   }
   return target;
 }
@@ -414,33 +504,41 @@ async function setupChannel(guild, channel) {
 function removeChannel(guild) {
   const cfg = channelCfg(guild.id);
   if (!cfg.channelId) return false;
-  kv.set(guild.id, FEATURE, { channelId: null, messageId: null }, { channelId: null, messageId: null });
-  const p = panels.get(guild.id);
-  if (p?.fixed) {
-    disarm(guild.id);
-    panels.delete(guild.id);
+  kv.set(guild.id, FEATURE, CH_DEFAULTS, CH_DEFAULTS);
+  const s = state(guild.id);
+  if (s.fixed) {
+    clearTimers(s);
+    s.message = null;
+    s.fixed = false;
   }
   return cfg.channelId;
 }
 
-/** 봇이 켜질 때: 음악 채널 패널이 지워졌으면 다시 올린다 */
 async function restoreAll(client) {
   let n = 0;
   for (const { guildId, data } of kv.all(FEATURE)) {
     if (!data.channelId) continue;
     const guild = client.guilds.cache.get(guildId);
     if (!guild) continue;
-    const msg = await musicChannelMessage(guild);
-    if (msg) {
-      await msg.edit(view(null, guild)).catch(() => {});
-      n += 1;
-    }
+    if (await fixedMessage(guild, views.V2(views.idleView(guild)))) n += 1;
   }
   if (n) console.log(`   음악 채널: ${n}곳 패널 준비`);
 }
 
+// 예전 이름 (다른 파일들이 부르던 것)
+const show = onTrackStart;
+const refresh = update;
+const idle = (guild) => onDestroy(guild);
+
 module.exports = {
   PREFIX,
+  onTrackStart,
+  update,
+  onDestroy,
+  resend,
+  startVoteSkip,
+  addedView,
+  playRows,
   show,
   refresh,
   idle,
@@ -452,5 +550,5 @@ module.exports = {
   removeChannel,
   restoreAll,
   channelCfg,
-  fmtMs,
+  state,
 };
