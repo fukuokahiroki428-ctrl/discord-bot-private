@@ -1,4 +1,4 @@
-const { Player } = require('discord-player');
+const { Player, QueueRepeatMode } = require('discord-player');
 const { getConfig, setConfig } = require('../db');
 
 let player = null;
@@ -187,23 +187,29 @@ async function setup(client) {
     console.warn(`음악: Opus 인코더를 찾지 못했습니다 — ${err.message}`);
   }
 
-  // 재생 화면 (국내 음악봇 모양의 패널 — music-ui.js)
+  // 재생 화면 — 시루봇(SiruBOT) 방식의 컨트롤러 (music-ui.js · music-views.js)
   const ui = () => require('./music-ui');
-  player.events.on('playerStart', (queue) => {
+  const store = () => require('./music-store');
+  require('./music-emoji').setup(client).catch(() => {});
+
+  player.events.on('queueCreate', (queue) => {
+    // 추천곡 자동재생을 켜 둔 서버는 처음부터 자동 재생 (시루봇 /추천곡)
+    if (store().settings(queue.guild.id).related) queue.setRepeatMode(QueueRepeatMode.AUTOPLAY);
+  });
+  player.events.on('playerStart', (queue, track) => {
     setEncoderBitrate(queue);
-    ui().show(queue).catch((err) => console.warn(`[음악] 패널 올리기 실패: ${err.message}`));
+    try {
+      store().addHistory(queue.guild.id, track);
+    } catch (err) {
+      console.warn(`[음악] 기록을 못 남겼습니다: ${err.message}`);
+    }
+    ui().onTrackStart(queue).catch((err) => console.warn(`[음악] 컨트롤러 실패: ${err.message}`));
   });
-  for (const ev of ['audioTrackAdd', 'audioTracksAdd', 'playerPause', 'playerResume', 'audioTrackRemove']) {
-    player.events.on(ev, (queue) => ui().refresh(queue.guild.id).catch(() => {}));
+  for (const ev of ['audioTrackAdd', 'audioTracksAdd', 'audioTrackRemove', 'audioTracksRemove', 'playerPause', 'playerResume']) {
+    player.events.on(ev, (queue) => ui().update(queue.guild.id));
   }
-  player.events.on('emptyQueue', (queue) => {
-    ui().idle(queue.guild, '✅ 대기열의 곡을 다 틀었습니다. 채팅에 곡을 더 신청해보세요.').catch(() => {});
-  });
-  player.events.on('emptyChannel', (queue) => {
-    ui().idle(queue.guild, '👋 음성 채널에 아무도 없어 멈췄습니다.').catch(() => {});
-  });
-  for (const ev of ['queueDelete', 'disconnect']) {
-    player.events.on(ev, (queue) => ui().idle(queue.guild).catch(() => {}));
+  for (const ev of ['emptyQueue', 'emptyChannel', 'queueDelete', 'disconnect']) {
+    player.events.on(ev, (queue) => ui().onDestroy(queue.guild).catch(() => {}));
   }
 
   player.events.on('error', (queue, error) => {
