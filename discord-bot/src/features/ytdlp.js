@@ -203,22 +203,35 @@ function friendly(err, afterUpdate = false) {
   return out;
 }
 
+// 정보를 받을 때 쓸 형식. 맨 끝의 best 는 무엇이든 걸리므로 형식 고르기가 실패하지 않는다.
+// (-f 를 주지 않으면 유튜브가 영상과 소리를 따로 골라 주소가 두 줄로 나온다)
+const INFO_FORMAT = 'bestaudio[acodec=opus][ext=webm]/bestaudio/best/best';
+
 /**
  * 받거나 틀기 전에 제목·길이를 먼저 확인한다.
  * 유튜브가 403 을 주면 yt-dlp 를 갱신하고 한 번 더 해본다 (onUpdate 로 알린다).
+ *
+ * 직통 주소(meta.direct)까지 여기서 같이 받아오는 것이 중요하다. 예전에는 정보를 받을 때
+ * 한 번, 실제로 소리를 열 때 또 한 번 — yt-dlp 를 두 번 돌렸다. 유튜브 추출은 네트워크를
+ * 아홉 번 왕복하고 자바스크립트 숙제까지 풀어야 해서 한 번에 7초쯤 걸린다. 두 번 하면
+ * 첫 소리까지 13초가 넘었다. 주소를 들고 있으면 두 번째 7초가 0.6초로 줄어든다.
  */
 async function info(url, { onUpdate } = {}) {
   const out = await runWithUpdate(
     [
       ...baseArgs(),
+      '-f',
+      INFO_FORMAT,
       '--skip-download',
       '--print',
-      '%(title)s\t%(duration)s\t%(uploader)s\t%(extractor_key)s\t%(thumbnail)s\t%(webpage_url)s',
+      '%(title)s\t%(duration)s\t%(uploader)s\t%(extractor_key)s\t%(thumbnail)s\t%(webpage_url)s\t%(protocol)s\t%(ext)s\t%(acodec)s\t%(urls)s',
       url,
     ],
     { timeout: 60000, onUpdate },
   );
-  const [title, duration, uploader, site, thumbnail, page] = out.split('\n')[0].split('\t');
+  const [title, duration, uploader, site, thumbnail, page, protocol, ext, acodec, media] = out
+    .split('\n')[0]
+    .split('\t');
   const clean = (v) => (v && v !== 'NA' ? v : null);
   return {
     title: clean(title) || '제목 없음',
@@ -227,7 +240,22 @@ async function info(url, { onUpdate } = {}) {
     site: clean(site) || '알 수 없음',
     thumbnail: clean(thumbnail),
     url: clean(page) || url,
+    direct: directOf({ protocol, ext, acodec, url: clean(media) }),
   };
+}
+
+/**
+ * 받아온 주소를 변환 없이 그대로 틀어도 되는지 가린다.
+ *
+ * 디스코드는 webm 에 담긴 opus 를 그대로 받는다. 그 형식일 때만 직통으로 연다.
+ * 깐깐하게 보는 이유는 형식 고르기가 빗나가 영상 주소가 와도 엉뚱한 것을 틀지 않게
+ * 하려는 것이다. 실시간 방송(m3u8)은 조각 목록이라 yt-dlp 가 이어붙여야 한다.
+ */
+function directOf(f) {
+  if (!f.url || !/^https:\/\//.test(f.url)) return null;
+  if (f.protocol !== 'https') return null;
+  if (f.ext !== 'webm' || f.acodec !== 'opus') return null;
+  return { url: f.url, at: Date.now() };
 }
 
 // ── 검색 · 재생목록 ─────────────────────────────────────────
@@ -299,6 +327,67 @@ async function playlist(url, max = 100) {
  * yt-dlp 출력을 연다. 첫 소리 조각이 올 때까지 기다렸다가 흐름을 돌려준다
  * (그 전에 실패하면 이유와 함께 거절한다). 곡을 넘기거나 멈춰서 흐름이 닫히면 yt-dlp 도 끈다.
  */
+/**
+ * yt-dlp 가 찾아준 주소에서 바로 받아온다. yt-dlp 를 다시 돌리지 않으므로 금방 첫 소리가 온다.
+ *
+ * 주소에는 만료 시각과 이 PC 의 IP 가 박혀 있다 (유튜브가 그렇게 준다). 보통 여섯 시간쯤
+ * 쓸 수 있지만, 대기열에 오래 둔 곡은 그 사이 만료될 수 있다. 그때는 403 이 오므로
+ * 부르는 쪽이 yt-dlp 로 되돌아간다.
+ */
+function openDirect(direct, { timeout = 20_000 } = {}) {
+  const https = require('node:https');
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, arg) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(arg);
+    };
+    const timer = setTimeout(
+      () => done(reject, new Error('직통 주소가 응답하지 않습니다')),
+      timeout,
+    );
+
+    const go = (target, left) => {
+      const req = https.get(
+        target,
+        {
+          headers: {
+            'user-agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+            accept: '*/*',
+            // 이 한 줄이 없으면 유튜브가 재생 속도에 맞춰 조른다 (32 KB/s).
+            // 범위 요청으로 받으면 26 MB/s 로 온다. 필요한 양은 16 KB/s 인데,
+            // 조인 채로 받으면 여유가 두 배뿐이라 네트워크가 한 번 흔들리면 소리가 끊긴다.
+            // yt-dlp 가 빨랐던 것도 같은 이유다(범위를 나눠 받는다).
+            range: 'bytes=0-',
+          },
+        },
+        (res) => {
+          const code = res.statusCode ?? 0;
+          if (code >= 300 && code < 400 && res.headers.location && left > 0) {
+            res.resume(); // 옮겨진 주소를 따라간다
+            return go(res.headers.location, left - 1);
+          }
+          if (code !== 200 && code !== 206) {
+            res.resume();
+            return done(reject, new Error(`직통 주소가 ${code} 를 돌려줬습니다`));
+          }
+          // 첫 조각이 올 때까지 기다린다 — openStream 과 같은 약속이다
+          res.once('data', () => done(resolve, res));
+          res.once('end', () => done(reject, new Error('직통 주소에서 받은 것이 없습니다')));
+          res.once('error', (e) => done(reject, e));
+        },
+      );
+      req.once('error', (e) => done(reject, e));
+    };
+
+    go(direct.url, 3);
+  });
+}
+
 function openStream(url, { opus = false, timeout = 45_000 } = {}) {
   const { spawn } = require('node:child_process');
   const { PassThrough } = require('node:stream');
@@ -468,6 +557,7 @@ function formatSeconds(total) {
 }
 
 module.exports = {
+  openDirect,
   isYoutube,
   canTry,
   info,

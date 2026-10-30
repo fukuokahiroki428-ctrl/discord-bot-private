@@ -72,6 +72,20 @@ class YtDlpExtractor extends BaseExtractor {
 
   async stream(track) {
     const url = track.raw?.source ?? track.url;
+
+    // 정보를 받을 때 yt-dlp 가 이미 찾아둔 주소가 있으면 그걸로 바로 연다.
+    // yt-dlp 를 다시 돌리지 않으므로 첫 소리까지 7초쯤 덜 걸린다.
+    const direct = track.metadata?.direct;
+    if (direct) {
+      try {
+        const stream = await ytdlp.openDirect(direct);
+        return { stream, $fmt: 'webm/opus' };
+      } catch (err) {
+        // 대기열에 오래 둔 곡은 주소가 만료돼 403 이 온다. 그러면 새로 받는다.
+        console.warn(`[음악] 직통 주소로 못 열어 yt-dlp 로 다시 엽니다 — ${err.message}`);
+      }
+    }
+
     if (ytdlp.isYoutube(url)) {
       try {
         const stream = await ytdlp.openStream(url, { opus: true });

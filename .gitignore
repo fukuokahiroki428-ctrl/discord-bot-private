@@ -55,3 +55,8 @@ discord-bot/_ttsprobe.js
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 복원 전 설정 꾸러미. 디스코드 토큰·인스타 세션·블루스카이 비번이 평문으로 들어 있다.
+# 깃헙(비공개라도) 아니라 비밀번호 관리자나 암호화된 저장소로 가야 한다.
+cfg_before_restore*.json
+cfg_*.json
