@@ -1,0 +1,27 @@
+﻿=== D:\  (만든 날: 2026-10-30)
+      0.0 GB  1
+      6.4 GB  123
+      0.0 GB  2
+      3.4 GB  BuildTools
+      0.4 GB  chrome-for-testing
+      0.8 GB  edge_as_chrome
+      0.0 GB  gh
+      7.8 GB  ollama
+      1.8 GB  ollama-asciitest
+           -  Predormition  (연결: D:\새 폴더 (2)\Predormition)
+           -  Predormition-src  (연결: D:\새 폴더 (2)\Predormition-src)
+      2.3 GB  PredormitionTest
+      2.5 GB  Qt
+     79.5 GB  rzr
+  2,325.4 GB  SteamLibrary
+      0.4 GB  Volumes
+      0.0 GB  youtube
+      0.8 GB  새 폴더
+      9.1 GB  새 폴더 (2)
+      5.9 GB  새 폴더 (3)
+      0.0 GB  임시
+      0.0 GB  초기화전_봇백업
+      0.2 GB  cft_win64.zip
+=== F:\  (만든 날: 2026-10-30)
+      0.0 GB  임시
+     42.8 GB  SteamLibrary

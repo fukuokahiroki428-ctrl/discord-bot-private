@@ -6,4 +6,4 @@
 - [Predormition 맥 동일화](predormition-mac-parity.md) — 받은 파일이 맥판과 바이트까지 같아야 한다. 갈라지는 건 코드가 아니라 파일명 길이 단위다.
 - [저장소 둘, 공개 여부 다름](two-repos-bot-private.md) — 봇은 private, Predormition 은 public. 섞으면 안 된다.
 - [윈도우=맥 맞추기 결정 (2026-10)](predormition-win-parity-2026-10.md) — 크롤링만 윈도우 것, 이름 ハンイシキ, 꾸러미 공유, 죽은 수집기 삭제.
-- [PC 초기화 (2026-10-30)](pc-reset-2026-10.md) — 자료를 옮긴 자리, 초기화 뒤 되돌리기와 밀린 일(맥 r46).
+- [PC 초기화 (2026-10-30)](pc-reset-2026-10.md) — 자료를 옮긴 자리, D: 가 디스크 3개짜리 동적 볼륨인 함정, 초기화 뒤 되돌리기와 밀린 일(맥 r46).

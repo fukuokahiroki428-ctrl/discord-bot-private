@@ -15,6 +15,16 @@ if (-not $NoRegistry -and (Get-Process Hanishiki -ErrorAction SilentlyContinue))
     exit 1
 }
 
+# 경로 · 자동 시작 · 앱 설정이 전부 D: 를 가리킨다. 글자가 다르면 아무것도 건드리지 않고 멈춘다.
+if (-not (Test-Path -LiteralPath 'D:\새 폴더 (2)')) {
+    Write-Host '  D: 가 아직 안 보입니다. 아무것도 바꾸지 않았습니다.' -ForegroundColor Red
+    Write-Host '  복구안내.md 의 "D: 살리기" 를 먼저 하세요: 디스크 관리 → 외부 디스크 가져오기 → 글자를 D: 로.' -ForegroundColor Yellow
+    Write-Host '  초기화 · 포맷 · 기본 디스크로 변환은 절대 누르지 마세요.' -ForegroundColor Yellow
+    exit 1
+}
+
+$RestoreArgs = $CopyArgs + @('/XC', '/XN', '/XO')
+
 # ── 1. 파일: 없는 것만 ──
 foreach ($j in $Jobs) {
     if ($j[0] -in $NoRestore) { continue }
@@ -23,15 +33,23 @@ foreach ($j in $Jobs) {
     if (-not (Test-Path -LiteralPath $src)) { continue }
     # 앱이 먼저 켜져 새 설정을 만들었으면 옛 설정과 섞으면 안 된다
     if ($j[0] -eq 'Hanishiki' -and (Test-Path -LiteralPath (Join-Path $j[1] 'hanishiki_config.json'))) {
-        Write-Host '  Hanishiki      이미 새 설정이 있어 건너뜁니다. 옛 설정을 쓰려면 앱을 끝내고' -ForegroundColor Yellow
-        Write-Host "                 $($j[1]) 폴더 이름을 바꾼 뒤 다시 실행하세요." -ForegroundColor Yellow
+        Write-Host '  Hanishiki          이미 새 설정이 있어 건너뜁니다. 옛 설정을 쓰려면 앱을 끝내고' -ForegroundColor Yellow
+        Write-Host "                     $($j[1]) 폴더 이름을 바꾼 뒤 다시 실행하세요." -ForegroundColor Yellow
         continue
     }
-    $lf = Join-Path $LogDir ('되돌림_' + $j[0] + '.log')
-    $a = @($src, $j[1]) + $CopyArgs + @('/XC', '/XN', '/XO') + $j[3] + @("/UNILOG:$lf")
-    & robocopy @a | Out-Null
-    $s = Get-RobocopyFileLine $lf
-    if ($s) { Write-Host ("  {0,-14} 되돌림 {1,6}  실패 {2,4}" -f $j[0], $s.Copied, $s.Failed) } else { Write-Host ("  {0,-14} 끝" -f $j[0]) }
+    $s = Invoke-Copy $src $j[1] $RestoreArgs (Join-Path $LogDir ('되돌림_' + $j[0] + '.log'))
+    Write-CopyLine $j[0] '되돌림' $s
+}
+
+if (-not $Only -or 'RoamingSaves' -in $Only) {
+    $copied = 0
+    foreach ($name in $RoamingRestore) {
+        $src = Join-Path $BackupRoot "게임자료\AppData_Roaming\$name"
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $s = Invoke-Copy $src (Join-Path $r $name) $RestoreArgs (Join-Path $LogDir ('되돌림_Roaming_' + ($name -replace '[^\w]', '_') + '.log'))
+        $copied += $s.Copied
+    }
+    Write-Host ("  {0,-18} 되돌림 {1,6}" -f 'Roaming 게임 저장', $copied)
 }
 
 $npmrc = Join-Path $u '.npmrc'
@@ -79,7 +97,9 @@ if ($NoRegistry) {
     }
 }
 
-if (-not (Test-Path -LiteralPath "$env:SystemRoot\System32\vcruntime140.dll")) {
+$runtimeMissing = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll') |
+    Where-Object { -not (Test-Path -LiteralPath "$env:SystemRoot\System32\$_") }
+if ($runtimeMissing) {
     Write-Host '  ! VC++ 런타임이 없습니다. 앱을 켜기 전에 아래 파일을 더블클릭해 설치하세요:' -ForegroundColor Yellow
     Write-Host '    D:\Predormition-src\windows\build_hanishiki\vc_redist.x64.exe' -ForegroundColor Yellow
 }
