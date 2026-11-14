@@ -49,6 +49,7 @@ $Jobs = @(
     @('Miyo',             "$r\Miyo",                                       '비밀포함_깃헙금지\Miyo',          @()),
     @('Firefox',          "$r\Mozilla\Firefox",                            '비밀포함_깃헙금지\Firefox',       @('/XD', 'cache2', 'startupCache')),
     @('claude',           "$u\.claude",                                    '비밀포함_깃헙금지\dot-claude',    @('/XF', '.credentials.json')),
+    @('ClaudeDesktop',    "$r\Claude",                                  '비밀포함_깃헙금지\Claude_desktop', @('/XD', 'Cache', 'Code Cache', 'claude-code', 'GPUCache', 'DawnWebGPUCache', 'DawnGraphiteCache', 'GrShaderCache', 'ShaderCache', 'Crashpad', 'logs', 'blob_storage', 'Network', 'Partitions', 'claude-code-sessions')),
     @('ClaudeSessions',   "$r\Claude\claude-code-sessions",                '비밀포함_깃헙금지\Claude_sessions', @()),
     # Sunshine 인증서는 관리자만 읽을 수 있고, 없으면 Moonlight 를 다시 짝지으면 된다
     @('Sunshine',         'C:\Program Files\Sunshine\config',              '비밀포함_깃헙금지\Sunshine_config', @('/XD', 'credentials')),
@@ -63,7 +64,7 @@ $Jobs = @(
 )
 # 자동으로 되돌리지 않는 것: Program Files 안 자리는 프로그램을 깔기 전에 만들 수 없고,
 # Roaming 전체를 부으면 깔지도 않은 앱의 옛 설정이 깔린다. 18GB 파일은 C: 에 돌려놓을 이유가 없다.
-$NoRestore = @('SteamUserdata', 'Ubisoft', 'Sunshine', 'Roaming', 'StartAllBackOrbs')
+$NoRestore = @('SteamUserdata', 'Ubisoft', 'Sunshine', 'Roaming', 'StartAllBackOrbs', 'ClaudeDesktop')
 # Roaming 안에서 게임 저장 · 작은 설정이라고 확인한 것만 자동으로 되돌린다
 $RoamingRestore = @('3909', 'Boundless Dynamics, LLC', 'Elite Games Ltd, 2019', 'Kalypso Media', 'Timberline Studio',
     'GME', 'obs-studio', 'Mp3tag', 'SonoBus', 'Cakewalk', 'Virtual Desktop')

@@ -76,7 +76,11 @@ if (-not (Test-Path -LiteralPath 'F:\')) {
     Write-Host '  이미 F: 에서 실행 중이라 사본을 건너뜁니다.' -ForegroundColor DarkGray
 } else {
     $copies = @(
-        @('F사본_백업',      $BackupRoot,                   $second,                       @('/XD', $LogDir, (Join-Path $BackupRoot '사용자폴더\StartAllBack_Orbs'))),
+        @('F사본_백업',      $BackupRoot,                   $second,                       @('/XD', $LogDir, (Join-Path $BackupRoot '사용자폴더\StartAllBack_Orbs'),
+            # Cities: Skylines II 의 모드 캐시(36GB)는 F: 에 들어가지 않는다. D: 사본에만 둔다(다시 받을 수 있다). 저장은 F: 에도 둔다.
+            # ModsData 는 600MB 지만 작은 파일 3만 8천 개라 F:(묶음 128KB)에서는 4.7GB 를 차지한다. 이것도 D: 에만 둔다.
+            (Join-Path $BackupRoot '게임자료\LocalLow\Colossal Order\Cities Skylines II\.cache'),
+            (Join-Path $BackupRoot '게임자료\LocalLow\Colossal Order\Cities Skylines II\ModsData'))),
         @('F사본_봇데이터',  'D:\새 폴더 (2)\봇데이터',     "$second\봇데이터_사본",       @()),
         @('F사본_봇백업',    'D:\초기화전_봇백업',          "$second\초기화전_봇백업",     @()),
         @('F사본_123',       'D:\123',                      "$second\D드라이브_123",       @()),

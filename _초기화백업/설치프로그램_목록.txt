@@ -1,8 +1,6 @@
 ﻿3DMark  |  D:\SteamLibrary\steamapps\common\3DMark
 7 Days to Die  |  D:\SteamLibrary\steamapps\common\7 Days To Die
 7 Days to End with You  |  D:\SteamLibrary\steamapps\common\7 Days to End with You
-８番出口  |  D:\SteamLibrary\steamapps\common\Exit8
-Age of History 3  |  D:\SteamLibrary\steamapps\common\Age of History 3
 Age of History II  |  D:\SteamLibrary\steamapps\common\AoCII
 Ages of Conflict: World War Simulator  |  D:\SteamLibrary\steamapps\common\Ages of Conflict World War Simulator
 AikoMate  |  D:\SteamLibrary\steamapps\common\AikoMate
@@ -42,8 +40,10 @@ Celeste  |  D:\SteamLibrary\steamapps\common\Celeste
 Chained Together  |  D:\SteamLibrary\steamapps\common\ChainedTogether
 Changed  |  D:\SteamLibrary\steamapps\common\Changed
 Chasing Tails -A Promise in the Snow-  |  D:\SteamLibrary\steamapps\common\Chasing Tails -A Promise in the Snow-
+Cheat Engine 7.7  |  C:\Program Files\Cheat Engine\
 Chivalry 2  |  D:\SteamLibrary\steamapps\common\Chivalry 2
 Cities: Skylines  |  D:\SteamLibrary\steamapps\common\Cities_Skylines
+Cities: Skylines II  |  
 Claude  |  C:\Users\Admin\AppData\Local\AnthropicClaude
 Clone Drone in the Danger Zone  |  D:\SteamLibrary\steamapps\common\Clone Drone in the Danger Zone
 CloverPit  |  D:\SteamLibrary\steamapps\common\CloverPit
@@ -83,8 +83,12 @@ Enclave  |  D:\SteamLibrary\steamapps\common\Enclave
 ESN Sonar  |  C:\Program Files (x86)\Battlelog Web Plugins\Sonar
 Fall Guys  |  D:\SteamLibrary\steamapps\common\Fall Guys
 Feign  |  D:\SteamLibrary\steamapps\common\The Feign
+Fighting Robots  |  D:\SteamLibrary\steamapps\common\Fighting Robots
+ForgeTax  |  D:\SteamLibrary\steamapps\common\ForgeTax
+Fruit Salad  |  D:\SteamLibrary\steamapps\common\Fruit Salad
 Futuremark SystemInfo  |  
 Gang Beasts  |  D:\SteamLibrary\steamapps\common\Gang Beasts
+Geometry Dash  |  D:\SteamLibrary\steamapps\common\Geometry Dash
 Getting Over It with Bennett Foddy  |  D:\SteamLibrary\steamapps\common\Getting Over It
 Git  |  C:\Program Files\Git\
 gogh: Focus with Your Avatar  |  F:\SteamLibrary\steamapps\common\gogh Focus with Your Avatar
@@ -92,22 +96,48 @@ Google 日本語入力  |
 Goose Goose Duck  |  D:\SteamLibrary\steamapps\common\Goose Goose Duck
 GORN  |  D:\SteamLibrary\steamapps\common\GORN
 Grand Theft Auto IV: The Complete Edition  |  D:\SteamLibrary\steamapps\common\Grand Theft Auto IV
+Hacknet  |  D:\SteamLibrary\steamapps\common\Hacknet
+Half-Life  |  
+Half-Life 2  |  D:\SteamLibrary\steamapps\common\Half-Life 2
+Half-Life 2: Deathmatch  |  
+Half-Life 2: Episode One  |  
+Half-Life 2: Episode Two  |  
+Half-Life 2: Lost Coast  |  D:\SteamLibrary\steamapps\common\Half-Life 2
+Half-Life Deathmatch: Source  |  
+Half-Life: Alyx  |  D:\SteamLibrary\steamapps\common\Half-Life Alyx
+Half-Life: Blue Shift  |  D:\SteamLibrary\steamapps\common\Half-Life
+Half-Life: Opposing Force  |  D:\SteamLibrary\steamapps\common\Half-Life
+Half-Life: Source  |  D:\SteamLibrary\steamapps\common\Half-Life 2
+Hand Simulator  |  D:\SteamLibrary\steamapps\common\Hand Simulator
 Hearts of Iron IV  |  D:\SteamLibrary\steamapps\common\Hearts of Iron IV
+HITMAN™ 2  |  D:\SteamLibrary\steamapps\common\HITMAN2
+How to Fish  |  D:\SteamLibrary\steamapps\common\How to Fish
 HoYoPlay  |  D:\rzr\HoYoPlay
 Human Fall Flat  |  D:\SteamLibrary\steamapps\common\Human Fall Flat
 I Expect You To Die  |  D:\SteamLibrary\steamapps\common\I Expect You To Die
-I Expect You To Die 2  |  D:\SteamLibrary\steamapps\common\I Expect You To Die 2
-I Expect You To Die 3  |  D:\SteamLibrary\steamapps\common\I Expect You To Die 3
+ibb & obb  |  D:\SteamLibrary\steamapps\common\ibbandobb
 Inside the Backrooms  |  D:\SteamLibrary\steamapps\common\Inside The Backrooms
+Intravenous  |  D:\SteamLibrary\steamapps\common\Intravenous
 inZOI (인조이)  |  D:\SteamLibrary\steamapps\common\inZOI
 IRON NEST: Heavy Turret Simulator Demo  |  D:\SteamLibrary\steamapps\common\IRON NEST Heavy Turret Simulator Demo
+Jagged Alliance 2 - Wildfire   |  D:\SteamLibrary\steamapps\common\ja2_wildfire
 Java(TM) SE Development Kit 26.0.1 (64-bit)  |  C:\Program Files\Java\jdk-26.0.1\
+Jewel Puzzle Click  |  D:\SteamLibrary\steamapps\common\Jewel Puzzle Click
+Job Simulator  |  D:\SteamLibrary\steamapps\common\Job Simulator
 Kingdoms and Castles  |  D:\SteamLibrary\steamapps\common\Kingdoms and Castles
 Kits Configuration Installer  |  
 KMPlayer (remove only)  |  C:\KMPlayer
+Left 4 Dead  |  D:\SteamLibrary\steamapps\common\left 4 dead
 Left 4 Dead 2  |  D:\SteamLibrary\steamapps\common\Left 4 Dead 2
+Legend of Keepers: Welcome to the Dungeons Company  |  
+Lethal Company  |  D:\SteamLibrary\steamapps\common\Lethal Company
+Let's School  |  D:\SteamLibrary\steamapps\common\Let's School
+life is not auto  |  D:\SteamLibrary\steamapps\common\life is not auto
 Living With Sister: Monochrome Fantasy  |  Z:\ã„ã—ã„\steam\steamapps\common\Living With SIster Monochrome Fantasy
 Longvinter  |  D:\SteamLibrary\steamapps\common\Longvinter
+Lucy Got Problems  |  D:\SteamLibrary\steamapps\common\Lucy Got Problems
+Magdalena  |  D:\SteamLibrary\steamapps\common\Magdalena
+Marvel's Avengers (アベンジャーズ) - ディフィニティブエディション  |  D:\SteamLibrary\steamapps\common\Marvels Avengers
 MECCHA CHAMELEON  |  D:\SteamLibrary\steamapps\common\MECCHA CHAMELEON
 Microsoft .NET 10.0 Templates 10.0.302 x64  |  
 Microsoft .NET AppHost Pack - 10.0.10 (x64)  |  
@@ -189,11 +219,19 @@ Microsoft.NET.Workload.Mono.Toolchain.net6.Manifest-10.0.100 (x64)  |
 Microsoft.NET.Workload.Mono.Toolchain.net7.Manifest-10.0.100 (x64)  |  
 Microsoft.NET.Workload.Mono.Toolchain.net8.Manifest-10.0.100 (x64)  |  
 Microsoft.NET.Workload.Mono.Toolchain.net9.Manifest-10.0.100 (x64)  |  
+Mindustry  |  D:\SteamLibrary\steamapps\common\Mindustry
+Minecraft Dungeons  |  D:\SteamLibrary\steamapps\common\MinecraftDungeons
 MiSide  |  D:\SteamLibrary\steamapps\common\MiSide
+Miss Neko  |  D:\SteamLibrary\steamapps\common\Miss Neko
 Moonlight Game Streaming Client  |  
+Moonlighter  |  
 Mozilla Firefox (x64 en-US)  |  C:\Program Files\Mozilla Firefox
 Mozilla Maintenance Service  |  
 MSI Development Tools  |  
+Muse Dash  |  
+My dream setup  |  D:\SteamLibrary\steamapps\common\My dream setup
+NEEDY GIRL OVERDOSE  |  D:\SteamLibrary\steamapps\common\NEEDY GIRL OVERDOSE
+NEKOPARA Vol. 2  |  D:\SteamLibrary\steamapps\common\NEKOPARA Vol. 2
 NordUpdater  |  C:\Program Files\NordUpdater\
 NordVPN  |  C:\Program Files\NordVPN\
 NVIDIA AIUser Container  |  C:\Program Files\NVIDIA Corporation\Installer2\NvContainer.AIUser.{65CBAA1E-5096-4759-8320-8C515D4E559B}
@@ -221,30 +259,37 @@ Old Classic Calculator for Windows 11 and Windows 10  |  C:\Program Files\Calc\
 One-armed cook  |  D:\SteamLibrary\steamapps\common\One-armed cook
 One-armed robber  |  D:\SteamLibrary\steamapps\common\One-armed robber
 OpenAL  |  
+Oxygen Not Included  |  D:\SteamLibrary\steamapps\common\OxygenNotIncluded
 Palworld / 팰월드  |  D:\SteamLibrary\steamapps\common\Palworld
 Paradox Launcher v2  |  
+Paragnosia  |  D:\SteamLibrary\steamapps\common\Paragnosia
 Parsec  |  C:\Program Files\Parsec
 Parsec Virtual Display Driver  |  C:\Program Files\Parsec Virtual Display Driver
 Parsec Virtual USB Adapter Driver  |  C:\Program Files\Parsec Virtual USB Adapter Driver
 Party Animals  |  D:\SteamLibrary\steamapps\common\Party Animals
+PAYDAY 2  |  D:\SteamLibrary\steamapps\common\PAYDAY 2
 PC 제작 시뮬레이터  |  D:\SteamLibrary\steamapps\common\PC Building Simulator
+PICO PARK  |  D:\SteamLibrary\steamapps\common\PICO_PARK_ONLINE
 PICO PARK 2  |  D:\SteamLibrary\steamapps\common\PICO PARK 2
+Plague Inc: Evolved  |  D:\SteamLibrary\steamapps\common\PlagueInc
+Poly Bridge 2  |  D:\SteamLibrary\steamapps\common\Poly Bridge 2
+Portal  |  D:\SteamLibrary\steamapps\common\Portal
+Portal 2  |  D:\SteamLibrary\steamapps\common\Portal 2
 Predormition version 3.9.7  |  D:\새 폴더 (2)\Predormition\
 Prism Launcher  |  C:\Users\Admin\AppData\Local\Programs\PrismLauncher
 Project Playtime  |  D:\SteamLibrary\steamapps\common\Poppy Playtime - Multiplayer
-Propnight  |  D:\SteamLibrary\steamapps\common\Propnight
 PUBG: BATTLEGROUNDS  |  D:\SteamLibrary\steamapps\common\PUBG
 Quaver  |  D:\SteamLibrary\steamapps\common\Quaver
 R.E.P.O.  |  D:\SteamLibrary\steamapps\common\REPO
 RaiDrive Mount  |  C:\Program Files\OpenBoxLab\RaiDrive Mount\
 Realtek Audio Driver  |  C:\Program Files (x86)\Realtek\Audio\Drivers
 Realtek Ethernet Controller Driver  |  C:\Program Files (x86)\Realtek\NICDRV_8169
+Red Dead Online  |  D:\SteamLibrary\steamapps\common\Red Dead Redemption 2
 REDlauncher  |  C:\Users\Admin\AppData\Local\Programs\CD Projekt RED\REDlauncher\
 Refind Self: 성격 진단 게임  |  D:\SteamLibrary\steamapps\common\Refind Self The Personality Test Game
 Riot Client   |  D:/새 폴더/Riot Games/Riot Client
 Rockstar Games Launcher  |  C:\Program Files\Rockstar Games\Launcher
 Rockstar Games SDK  |  
-Rust  |  D:\SteamLibrary\steamapps\common\Rust
 Sand:box  |  D:\SteamLibrary\steamapps\common\Sandbox
 Scam Line  |  D:\SteamLibrary\steamapps\common\Scam Line
 SDK ARM64 Additions  |  
@@ -257,49 +302,26 @@ StartAllBack  |  C:\Program Files\StartAllBack\
 Steam  |  
 SteamVR  |  C:\Program Files (x86)\Steam\steamapps\common\SteamVR
 Sunshine  |  
-SUPERHOT  |  D:\SteamLibrary\steamapps\common\SUPERHOT
+SUPERHOT Launcher  |  
 Supermarket Together  |  D:\SteamLibrary\steamapps\common\Supermarket Together
-SuperPower 2 Steam Edition  |  D:\SteamLibrary\steamapps\common\SuperPower 2
 The Headliners  |  D:\SteamLibrary\steamapps\common\Headliners
 The Outlast Trials  |  D:\SteamLibrary\steamapps\common\The Outlast Trials
-Thief Simulator  |  D:\SteamLibrary\steamapps\common\Thief Simulator
-Through Abandoned: The Underground City  |  D:\SteamLibrary\steamapps\common\Through Abandoned - The Underground City
-Tom Clancy's Rainbow Six Siege - Test Server  |  D:\SteamLibrary\steamapps\common\Tom Clancy's Rainbow Six Siege - Test Server
 Totally Accurate Battle Simulator  |  D:\SteamLibrary\steamapps\common\Totally Accurate Battle Simulator
-Townscaper  |  D:\SteamLibrary\steamapps\common\Townscaper
-Tricky Towers  |  D:\SteamLibrary\steamapps\common\Tricky Towers
-Trip to Vinelands  |  
 Tropico 6  |  D:\SteamLibrary\steamapps\common\Tropico 6
-TTV2  |  
-Two Point Hospital  |  D:\SteamLibrary\steamapps\common\TPH
-UBERMOSH  |  
-UBERMOSH Vol.3  |  D:\SteamLibrary\steamapps\common\UBERMOSH Vol.3
-UBERMOSH Vol.5  |  D:\SteamLibrary\steamapps\common\UBERMOSH Vol.5
-UBERMOSH Vol.7  |  D:\SteamLibrary\steamapps\common\UBERMOSH Vol.7
-UBERMOSH:BLACK  |  D:\SteamLibrary\steamapps\common\UBERMOSHBLACK
-UBERMOSH:OMEGA  |  D:\SteamLibrary\steamapps\common\UBERMOSH_OMEGA
-UBERMOSH:SANTICIDE  |  D:\SteamLibrary\steamapps\common\UBERMOSH_SANTICIDE
-UBERMOSH:WRAITH  |  D:\SteamLibrary\steamapps\common\UBERMOSH_WRAITH
 Ubisoft Anti-Cheat  |  C:\Program Files\Ubisoft\Sentinel\
 Ubisoft Connect  |  C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\
 Ultimate Epic Battle Simulator 2  |  D:\SteamLibrary\steamapps\common\UEBS2
-Uncanny Tales: Cold Road  |  
-Undertale  |  D:\SteamLibrary\steamapps\common\Undertale
-Union  |  D:\SteamLibrary\steamapps\common\Union
 Universal CRT Extension SDK  |  
 Universal CRT Headers Libraries and Sources  |  
 Universal CRT Redistributable  |  
 Universal CRT Tools x64  |  
 Universal CRT Tools x86  |  
 Universal General MIDI DLS Extension SDK  |  
-Unrailed!  |  D:\SteamLibrary\steamapps\common\Unrailed
-Untitled Goose Game 〜いたずらガチョウがやって来た！〜  |  D:\SteamLibrary\steamapps\common\Untitled Goose Game
 vcpp_crt.redist.clickonce  |  
 Victoria 3  |  D:\SteamLibrary\steamapps\common\Victoria 3
 ViGEm Bus Driver  |  C:\Program Files\Nefarius Software Solutions\ViGEm Bus Driver\
 Virtual Desktop Service  |  C:\Program Files\Virtual Desktop\
 Virtual Desktop Streamer  |  C:\Program Files\Virtual Desktop Streamer\
-Virtual Virtual Reality  |  D:\SteamLibrary\steamapps\common\Virtual Virtual Reality
 Visual Studio Build Tools 2022  |  D:\BuildTools
 VRChat  |  D:\SteamLibrary\steamapps\common\VRChat
 VS Script Debugging Common  |  
@@ -321,8 +343,6 @@ vs_vswebprotocolselectormsires  |
 VTOL VR  |  D:\SteamLibrary\steamapps\common\VTOL VR
 Wallpaper Engine  |  C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine
 Wand  |  C:\Users\Admin\AppData\Local\Wand
-WAVESHAPER  |  D:\SteamLibrary\steamapps\common\WAVESHAPER
-Who's Your Daddy?!  |  D:\SteamLibrary\steamapps\common\Whos Your Daddy
 WinAppDeploy  |  
 Windows App Certification Kit Native Components  |  
 Windows App Certification Kit SupportedApiList x86  |  
@@ -380,25 +400,17 @@ WinRT Intellisense PPI - en-us  |
 WinRT Intellisense PPI - Other Languages  |  
 WinRT Intellisense UAP - en-us  |  
 WinRT Intellisense UAP - Other Languages  |  
-Wolfenstein: The New Order  |  D:\SteamLibrary\steamapps\common\Wolfenstein.The.New.Order
 World of Warships  |  D:\SteamLibrary\steamapps\common\World of Warships
-World War 2: Time of Wrath  |  D:\SteamLibrary\steamapps\common\World War 2 Time of Wrath
 WorldBox - God Simulator  |  D:\SteamLibrary\steamapps\common\worldbox
-YAPYAP  |  D:\SteamLibrary\steamapps\common\YAPYAP
-Yet Another Zombie Defense HD  |  D:\SteamLibrary\steamapps\common\Yet Another Zombie Defense HD
 ZeroTier One  |  C:\Program Files (x86)\ZeroTier\One\
 Zup! 3  |  D:\SteamLibrary\steamapps\common\Zup! 3
 Zup! 8  |  D:\SteamLibrary\steamapps\common\Zup! 8
 Zup! S  |  D:\SteamLibrary\steamapps\common\Zup! S
-Zup! X  |  D:\SteamLibrary\steamapps\common\Zup! X
 グランド・セフト・オートV エンハンスト  |  D:\SteamLibrary\steamapps\common\Grand Theft Auto V Enhanced
-どろぼうノーム  |  D:\SteamLibrary\steamapps\common\Burglin' Gnomes
 너의 아내  |  D:\SteamLibrary\steamapps\common\YourWife
 닌자 타락시키기  |  D:\SteamLibrary\steamapps\common\Shinobi
 버니 가든  |  D:\SteamLibrary\steamapps\common\BUNNY GARDEN
-불과 얼음의 춤 (A Dance of Fire and Ice)  |  D:\SteamLibrary\steamapps\common\A Dance of Fire and Ice
 사이하테역  |  D:\SteamLibrary\steamapps\common\SaihateStation
-얼티밋 치킨 호스  |  D:\SteamLibrary\steamapps\common\Ultimate Chicken Horse
 이터널 리턴  |  D:\SteamLibrary\steamapps\common\Eternal Return
 젠레스 존 제로  |  D:\rzr\HoYoPlay
 조국과 민족을 위하여: 박정희 일대기  |  D:\SteamLibrary\steamapps\common\For the Fatherland Chronicle of Park Chung-hee
